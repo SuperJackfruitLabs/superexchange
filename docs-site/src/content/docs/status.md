@@ -1,9 +1,9 @@
 ---
 title: Status and limits
-description: Where SuperExchange stands. v0.0.6 in production, carrying production boards, what works today, and the gaps other products still owe it.
+description: Where SuperExchange stands. v0.0.7 in production, carrying production boards, what works today, and the gaps other products still owe it.
 ---
 
-SuperExchange is early. **v0.0.6** is the current production release (2026-11-24); v0.0.2 was the
+SuperExchange is early. **v0.0.7** is the current production release (2026-11-27); v0.0.2 was the
 first release in production. Production boards are opted in and carried by SuperExchange; a board
 is moved one at a time, by listing it in AgentPod's `BOARD_CHAT_MOVED_BOARDS` and then opting it in
 here. A board that has not moved is spoken for, if at all, by AgentPod's hub, as before.
@@ -33,10 +33,10 @@ person's answer back, and reconcile work that took another route.
 
 ## Calls (superdial)
 
-Built, not yet deployed: the LiveKit token service and the cleanup after a dead call client
-([HTTP routes](/reference/routes/#superdials-token-service)). It is off until its settings are
-present, needs the AgentPod hub's membership check and a LiveKit server, and supports one
-homeserver: **tuwunel 2.0.0**.
+In releases since v0.0.7: the LiveKit token service and the cleanup after a dead call client
+([HTTP routes](/reference/routes/#superdials-token-service)). It is off until its five
+[settings](/operate/settings/#superdials-token-service) are present, needs the AgentPod hub's
+membership check and a LiveKit server, and supports one homeserver: **tuwunel 2.0.0**.
 
 ## What it needs from SuperPipeline
 
