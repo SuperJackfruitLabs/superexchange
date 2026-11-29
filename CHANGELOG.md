@@ -5,11 +5,15 @@ and puts the release before it back when the checks fail.
 
 ## Unreleased
 
+## v0.0.8 — 2026-11-29
+
 - Board rooms are made on homeservers whose default room version is 12 or later (tuwunel 2.x).
   Before, creating one failed with `400 M_INVALID_PARAM: creator user IDs are not allowed in
 the users field`. The service reads the server's default room version
   (`m.room_versions`), names it in `createRoom`, and lists the speaker in the power levels only
-  for versions before 12, where the creator's power still comes from `users`.
+  for versions before 12, where the creator's power still comes from `users`. On a server whose
+  default is before 12 a board room is made as before (the speaker at 100), now in the version
+  the server named.
 
 ## v0.0.7 — 2026-11-27
 
