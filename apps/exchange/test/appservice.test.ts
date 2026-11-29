@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   MatrixClientError,
+  ROOM_ENCRYPTION_STATE,
   countEventTypes,
   createAppserviceHandler,
   createClient,
@@ -28,6 +29,26 @@ function setup(onEvents?: (txnId: string, events: MatrixEvent[]) => void) {
     log,
   });
   return { handle, seen, lines, store: t.store };
+}
+
+const versions = (defaultVersion: string) =>
+  Response.json({
+    capabilities: {
+      "m.room_versions": {
+        default: defaultVersion,
+        available: { "10": "stable", "11": "stable", "12": "stable" },
+      },
+    },
+  });
+function createBodies(calls: Array<{ url: URL; init: RequestInit }>) {
+  const bodies: Array<Record<string, unknown>> = [];
+  for (const call of calls) {
+    if (call.url.pathname !== "/_matrix/client/v3/createRoom") continue;
+    if (typeof call.init.body !== "string") continue;
+    const body: Record<string, unknown> = JSON.parse(call.init.body);
+    bodies.push(body);
+  }
+  return bodies;
 }
 
 const AS = "http://exchange/_matrix/app/v1";
@@ -320,10 +341,18 @@ describe("the client-server client", () => {
     });
   });
 
+  /** A homeserver whose capabilities answer `capabilities` and whose createRoom makes `!r`. */
+  function roomServer(capabilities: Response | (() => Response)) {
+    return client((url) => {
+      if (url.pathname === "/_matrix/client/v3/capabilities")
+        return typeof capabilities === "function"
+          ? capabilities()
+          : capabilities.clone();
+      return Response.json({ room_id: "!r:example.test" });
+    });
+  }
   test("createRoom makes a private room, encrypted only when asked", async () => {
-    const { c, calls } = client(() =>
-      Response.json({ room_id: "!r:example.test" }),
-    );
+    const { c, calls } = roomServer(versions("10"));
     const options = {
       aliasLocalpart: "superexchange_board_brd_a",
       name: "Board A",
@@ -335,11 +364,11 @@ describe("the client-server client", () => {
       "!r:example.test",
     );
     await c.createRoom(SPEAKER, { ...options, encrypted: false });
-    const [encrypted, plaintext] = calls.map(
-      (call) => JSON.parse(String(call.init.body)) as Record<string, unknown>,
+    const [encrypted, plaintext] = createBodies(calls);
+    const create = calls.find(
+      (call) => call.url.pathname === "/_matrix/client/v3/createRoom",
     );
-    expect(calls[0]?.url.pathname).toBe("/_matrix/client/v3/createRoom");
-    expect(calls[0]?.url.searchParams.get("user_id")).toBe(SPEAKER);
+    expect(create?.url.searchParams.get("user_id")).toBe(SPEAKER);
     expect(encrypted).toEqual({
       room_alias_name: "superexchange_board_brd_a",
       name: "Board A",
@@ -347,6 +376,7 @@ describe("the client-server client", () => {
       preset: "private_chat",
       visibility: "private",
       invite: ["@ana:example.test"],
+      room_version: "10",
       initial_state: [
         {
           type: "m.room.encryption",
@@ -359,9 +389,79 @@ describe("the client-server client", () => {
     expect(plaintext?.initial_state).toEqual([]);
   });
 
+  test("createRoom in room version 12 leaves the creator out of the power levels' users", async () => {
+    // Room version 12 (MSC4289) gives a room's creators unlimited power, and a homeserver
+    // refuses a creator in `users` (tuwunel: 400 M_INVALID_PARAM).
+    const { c, calls } = roomServer(versions("12"));
+    const base = {
+      aliasLocalpart: "superexchange_board_brd_a",
+      name: "Board A",
+      topic: "Approvals",
+      invite: ["@ana:example.test"],
+      encrypted: true,
+    };
+    await c.createRoom(SPEAKER, { ...base, powerLevels: { [SPEAKER]: 100 } });
+    await c.createRoom(SPEAKER, {
+      ...base,
+      powerLevels: { [SPEAKER]: 100, "@ana:example.test": 50 },
+    });
+    const [onlyCreator, withAna] = createBodies(calls);
+    expect(onlyCreator?.room_version).toBe("12");
+    expect(onlyCreator).not.toHaveProperty("power_level_content_override");
+    expect(onlyCreator?.initial_state).toEqual([ROOM_ENCRYPTION_STATE]);
+    expect(onlyCreator?.invite).toEqual(["@ana:example.test"]);
+    expect(withAna?.power_level_content_override).toEqual({
+      users: { "@ana:example.test": 50 },
+    });
+  });
+
+  test("createRoom decides by the version the server makes: a later one is v12's rule, none is 1", async () => {
+    for (const [answer, version, creatorListed] of [
+      [versions("13"), "13", false],
+      [versions("11"), "11", true],
+      [versions("org.matrix.hydra.11"), "org.matrix.hydra.11", false],
+      [Response.json({ capabilities: {} }), "1", true],
+    ] as const) {
+      const { c, calls } = roomServer(answer);
+      await c.createRoom(SPEAKER, {
+        aliasLocalpart: "a",
+        name: "a",
+        topic: "a",
+        invite: [],
+        powerLevels: { [SPEAKER]: 100 },
+        encrypted: false,
+      });
+      const [body] = createBodies(calls);
+      expect(body?.room_version).toBe(version);
+      expect(body?.power_level_content_override).toEqual(
+        creatorListed ? { users: { [SPEAKER]: 100 } } : undefined,
+      );
+    }
+  });
+
+  test("createRoom refuses to guess when the capabilities do not answer", async () => {
+    const { c, calls } = roomServer(() =>
+      Response.json({ errcode: "M_UNKNOWN" }, { status: 502 }),
+    );
+    const error = await c
+      .createRoom(SPEAKER, {
+        aliasLocalpart: "a",
+        name: "a",
+        topic: "a",
+        invite: [],
+        powerLevels: { [SPEAKER]: 100 },
+        encrypted: false,
+      })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ endpoint: "capabilities", status: 502 });
+    expect(createBodies(calls)).toEqual([]);
+  });
+
   test("createRoom on a taken alias throws M_ROOM_IN_USE", async () => {
-    const { c } = client(() =>
-      Response.json({ errcode: "M_ROOM_IN_USE" }, { status: 400 }),
+    const { c } = client((url) =>
+      url.pathname === "/_matrix/client/v3/capabilities"
+        ? versions("12")
+        : Response.json({ errcode: "M_ROOM_IN_USE" }, { status: 400 }),
     );
     await expect(
       c.createRoom(SPEAKER, {

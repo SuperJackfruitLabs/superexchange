@@ -97,7 +97,11 @@ export interface CreateRoomOptions {
   topic: string;
   /** Invited on creation. */
   invite: string[];
-  /** The users given a power level other than the preset's, by id. */
+  /**
+   * The users given a power level other than the preset's, by id. In a room version with
+   * creator privilege (12 on) the creator is left out: it holds unlimited power by being the
+   * creator, and a homeserver refuses it in `users`.
+   */
   powerLevels?: Record<string, number>;
   encrypted: boolean;
 }
@@ -108,6 +112,23 @@ export const ROOM_ENCRYPTION_STATE = {
   state_key: "",
   content: { algorithm: "m.megolm.v1.aes-sha2" },
 } as const;
+
+/**
+ * Does this room version give its creators unlimited power (MSC4289), so that a creator may not
+ * be named in the power levels' `users`? Room version 12 and every numbered version after it,
+ * and the unstable hydra version that carried the change before 12. Any other version is the
+ * older rule, where the creator's power is whatever `users` says.
+ */
+export function creatorsPrivileged(roomVersion: string): boolean {
+  if (roomVersion === "org.matrix.hydra.11") return true;
+  return /^\d+$/.test(roomVersion) && Number(roomVersion) >= 12;
+}
+
+/** A member of an object, or undefined when there is no object or no such member. */
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null
+    ? Object.entries(value).find(([name]) => name === key)?.[1]
+    : undefined;
 
 export function createClient(deps: ClientDeps): AppserviceClient {
   const fetchFn = deps.fetch ?? fetch;
@@ -166,6 +187,23 @@ export function createClient(deps: ClientDeps): AppserviceClient {
     if (status < 200 || status >= 300)
       throw new MatrixClientError(endpoint, status, errcodeOf(json));
     return json;
+  }
+
+  /**
+   * The room version the homeserver makes rooms in by default (`m.room_versions`). A server that
+   * answers without the capability means version 1, as the spec says; one that does not answer
+   * throws, because guessing would make a room the server refuses or one the speaker cannot run.
+   */
+  async function defaultRoomVersion(asUser: string): Promise<string> {
+    const json = await ok("capabilities", "/_matrix/client/v3/capabilities", {
+      method: "GET",
+      asUser,
+    });
+    const version = field(
+      field(field(json, "capabilities"), "m.room_versions"),
+      "default",
+    );
+    return typeof version === "string" && version !== "" ? version : "1";
   }
 
   const room = (roomId: string) =>
@@ -257,6 +295,14 @@ export function createClient(deps: ClientDeps): AppserviceClient {
 
     async createRoom(asUser, options) {
       const endpoint = "createRoom";
+      // The power levels depend on the room version, so the version is the server's default
+      // read first and then named in the request: the room is made in the version decided on.
+      const roomVersion = await defaultRoomVersion(asUser);
+      const users = Object.fromEntries(
+        Object.entries(options.powerLevels ?? {}).filter(
+          ([userId]) => !(creatorsPrivileged(roomVersion) && userId === asUser),
+        ),
+      );
       const json = await ok(endpoint, "/_matrix/client/v3/createRoom", {
         method: "POST",
         asUser,
@@ -267,9 +313,10 @@ export function createClient(deps: ClientDeps): AppserviceClient {
           preset: "private_chat",
           visibility: "private",
           invite: options.invite,
+          room_version: roomVersion,
           initial_state: options.encrypted ? [ROOM_ENCRYPTION_STATE] : [],
-          ...(options.powerLevels
-            ? { power_level_content_override: { users: options.powerLevels } }
+          ...(Object.keys(users).length > 0
+            ? { power_level_content_override: { users } }
             : {}),
         },
       });

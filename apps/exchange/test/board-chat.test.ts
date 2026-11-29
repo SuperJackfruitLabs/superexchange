@@ -48,7 +48,7 @@ interface Call {
  * claimed once), directory, invite, joined_members, and send, which answers a repeated
  * transaction id with the first send's event id as the spec says.
  */
-function fakeHomeserver() {
+function fakeHomeserver(defaultRoomVersion = "12") {
   const calls: Call[] = [];
   const aliases = new Map<string, string>();
   const joined = new Map<string, Set<string>>();
@@ -86,7 +86,37 @@ function fakeHomeserver() {
       return Response.json({ user_id: `@${String(body?.username)}:${SERVER}` });
     }
     if (path.endsWith("/displayname")) return Response.json({});
+    if (path === "/_matrix/client/v3/capabilities") {
+      return Response.json({
+        capabilities: {
+          "m.room_versions": {
+            default: defaultRoomVersion,
+            available: { "10": "stable", "11": "stable", "12": "stable" },
+          },
+        },
+      });
+    }
     if (path === "/_matrix/client/v3/createRoom") {
+      // As tuwunel 2.x does: from room version 12 the creator holds unlimited power, and a
+      // creator named in the power levels' users is refused.
+      const version =
+        typeof body?.room_version === "string"
+          ? body.room_version
+          : defaultRoomVersion;
+      const override = body?.power_level_content_override;
+      const users =
+        typeof override === "object" && override !== null && "users" in override
+          ? override.users
+          : undefined;
+      const named = typeof users === "object" && users !== null && as in users;
+      if (Number(version) >= 12 && named)
+        return Response.json(
+          {
+            errcode: "M_INVALID_PARAM",
+            error: "creator user IDs are not allowed in the users field",
+          },
+          { status: 400 },
+        );
       const alias = `#${String(body?.room_alias_name)}:${SERVER}`;
       if (aliases.has(alias))
         return Response.json({ errcode: "M_ROOM_IN_USE" }, { status: 400 });
@@ -245,6 +275,7 @@ function setup({
   answers,
   now,
   store: given,
+  roomVersion,
 }: {
   plaintextRooms?: boolean;
   invitees?: string[];
@@ -252,10 +283,12 @@ function setup({
   answers?: GateAnswers;
   now?: () => Date;
   store?: Store;
+  /** The homeserver's default room version; 12 unless a test says otherwise. */
+  roomVersion?: string;
 } = {}) {
   const t = given ? { store: given, cleanup: () => undefined } : tempStore();
   cleanups.push(t.cleanup);
-  const hs = fakeHomeserver();
+  const hs = fakeHomeserver(roomVersion);
   const { log, lines } = captureLog();
   const client = createClient({
     homeserverUrl: "http://homeserver.test",
@@ -691,8 +724,10 @@ describe("the board's room", () => {
       visibility: "private",
       invite: [ANA],
       initial_state: [],
-      power_level_content_override: { users: { [SPEAKER]: 100 } },
+      room_version: "12",
     });
+    // Room version 12 makes the creator all-powerful; naming it in `users` is refused.
+    expect(create?.body).not.toHaveProperty("power_level_content_override");
     // The rest are invited one by one, as the speaker.
     const invites = s.hs.callsTo("/invite");
     expect(invites.map((c) => c.body?.user_id)).toEqual([BO]);
@@ -706,6 +741,22 @@ describe("the board's room", () => {
     await s.chat.post("gte_2");
     expect(s.hs.callsTo("/createRoom")).toHaveLength(1);
     expect(s.hs.callsTo("/invite")).toHaveLength(1);
+  });
+
+  test("on a homeserver whose rooms predate version 12, the speaker is named at power 100", async () => {
+    const s = setup({ roomVersion: "10" });
+    deliver(s.store);
+    expect(await s.chat.post("gte_1")).toMatchObject({ status: "held" });
+    const [create] = s.hs.callsTo("/createRoom");
+    expect(create?.body).toMatchObject({
+      room_alias_name: "superexchange_board_brd_7c1f",
+      preset: "private_chat",
+      visibility: "private",
+      invite: [ANA],
+      initial_state: [],
+      room_version: "10",
+      power_level_content_override: { users: { [SPEAKER]: 100 } },
+    });
   });
 
   test("an alias already taken is the room an earlier, unrecorded try made", async () => {
