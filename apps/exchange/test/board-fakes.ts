@@ -51,6 +51,10 @@ export function fakeHomeserver() {
       return Response.json({ user_id: SPEAKER });
     if (path.startsWith("/_matrix/client/v3/profile/"))
       return Response.json({});
+    if (path === "/_matrix/client/v3/capabilities")
+      return Response.json({
+        capabilities: { "m.room_versions": { default: "12", available: {} } },
+      });
     if (path === "/_matrix/client/v3/createRoom") {
       created.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return Response.json({ room_id: `!made${created.length}:${SERVER}` });

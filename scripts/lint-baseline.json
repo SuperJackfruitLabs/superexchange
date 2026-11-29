@@ -11,12 +11,12 @@
   },
   "rest": {
     "typescript(await-thenable)": 14,
-    "typescript(no-base-to-string)": 49,
+    "typescript(no-base-to-string)": 48,
     "typescript(no-explicit-any)": 1,
     "typescript(no-floating-promises)": 3,
     "typescript(no-non-null-assertion)": 7,
     "typescript(no-unnecessary-type-conversion)": 2,
-    "typescript(no-unsafe-type-assertion)": 106,
+    "typescript(no-unsafe-type-assertion)": 105,
     "unicorn(consistent-function-scoping)": 18
   }
 }
