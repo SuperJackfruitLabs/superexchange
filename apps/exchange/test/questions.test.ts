@@ -296,7 +296,10 @@ function fakeBoard() {
   return { fetch: checkedFetch(decisions, fetch), answers, state };
 }
 
-function setup({ joined = true }: { joined?: boolean } = {}) {
+function setup({
+  joined = true,
+  boardUrl,
+}: { joined?: boolean; boardUrl?: string } = {}) {
   const t = tempStore(() => NOW);
   cleanups.push(t.cleanup);
   const store = t.store;
@@ -348,6 +351,7 @@ function setup({ joined = true }: { joined?: boolean } = {}) {
     rooms,
     crypto: null,
     questions,
+    ...(boardUrl ? { boardUrl } : {}),
     log,
   });
   for (const [boardId, roomId] of [
@@ -754,8 +758,20 @@ describe("a question is posted into its board's room", () => {
     expect(t.store.questionEvent("elc_1")).toBeNull();
   });
 
-  test("an approval request names no card and links nowhere", async () => {
-    const s = setup();
+  test("with the board's URL set, the question and its v1 card link to its card", async () => {
+    const s = setup({ boardUrl: "https://board.example" });
+    await s.ask(questionBody());
+    const d = boundedQuestion(questionBody());
+    const link = `https://board.example/b/${BOARD}/c/${d.cardId}`;
+    expect(s.hs.sent[0]?.content).toEqual({
+      ...questionV2Content(d, link),
+      [ELICITATION_REQUEST_CONTENT_KEY]: elicitationRequestCard(d, link),
+    });
+    expect(s.hs.sent[0]?.content.deep_link).toBe(link);
+  });
+
+  test("an approval request names no card and links nowhere, even with the board's URL set", async () => {
+    const s = setup({ boardUrl: "https://board.example" });
     await s.ask(approvalRequest());
     const content = s.hs.sent[0]?.content ?? {};
     expect(String(content.body)).toContain(APPROVAL_REQUEST_NOTE);

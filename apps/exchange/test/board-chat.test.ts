@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   GATE_EVENT_TYPE,
   GATE_REQUEST_CONTENT_KEY,
+  boardLink,
   gateEventContent,
   gateRequestCard,
   gateV2Content,
@@ -276,7 +277,10 @@ function setup({
   now,
   store: given,
   roomVersion,
+  boardUrl,
 }: {
+  /** The board web app's URL; unset, no card links anywhere. */
+  boardUrl?: string;
   plaintextRooms?: boolean;
   invitees?: string[];
   crypto?: RoomCrypto | null;
@@ -316,6 +320,7 @@ function setup({
     log,
     ...(answers ? { answers } : {}),
     ...(now ? { now } : {}),
+    ...(boardUrl ? { boardUrl } : {}),
   });
   t.store.upsertBoard({
     boardId: "brd_7c1f",
@@ -818,6 +823,29 @@ describe("held until a person joins", () => {
     expect(await s.chat.post("gte_1")).toMatchObject({ status: "held" });
     expect(s.store.gateEvent("gte_1")).toBeNull();
     expect(s.hs.callsTo("/send")).toEqual([]);
+  });
+
+  test("with the board's URL set, both of a gate's events link to its card, in the hub's shape", async () => {
+    const s = setup({ boardUrl: "https://board.example/app/" });
+    const gate = deliver(s.store);
+    await s.chat.post("gte_1");
+    const roomId = s.store.boardRoom("brd_7c1f")?.roomId ?? "";
+    s.hs.join(roomId, ANA);
+    await s.chat.onEvents("t1", [memberEvent(roomId, ANA, "join")]);
+    await s.chat.idle();
+
+    // The hub's `boardLink(SUPERPIPELINE_BOARD_URL, board, card)`: the trailing slash dropped.
+    const link = "https://board.example/app/b/brd_7c1f/c/crd_8a40";
+    expect(
+      boardLink("https://board.example/app/", "brd_7c1f", "crd_8a40"),
+    ).toBe(link);
+    expect(s.hs.sent[0]?.content).toEqual({
+      ...gateV2Content(gate, link),
+      [GATE_REQUEST_CONTENT_KEY]: gateRequestCard(gate, link),
+    });
+    expect(s.hs.sent[0]?.content.deep_link).toBe(link);
+    expect(s.hs.sent[1]?.content).toEqual(gateEventContent(gate, link));
+    expect(s.hs.sent[1]?.content.deep_link).toBe(link);
   });
 
   test("a person's join, seen in a transaction, posts the held gates", async () => {

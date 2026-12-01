@@ -113,6 +113,7 @@ import {
   type SettleOutcome,
 } from "./gate-receipt.ts";
 import type { RoomRefusal, RoomSender } from "./room-sender.ts";
+import { cardLink } from "./boards.ts";
 import { gateOffer, gateTxnId } from "./gate-offer.ts";
 import { describe, type BoardRooms } from "./rooms.ts";
 
@@ -221,6 +222,11 @@ export interface BoardChatDeps {
   overrides?: MarkedAnswers;
   /** The board-room notices' neighbours; absent, escalations invite nobody and read nothing. */
   notices?: NoticeChatDeps;
+  /**
+   * The board web app's URL (`SUPERPIPELINE_BOARD_URL`): every card posted links to
+   * `<url>/b/<board>/c/<card>` (`cardLink`). Absent or null, no card carries a link.
+   */
+  boardUrl?: string | null;
   log: (line: string) => void;
   now?: () => Date;
 }
@@ -398,6 +404,7 @@ export function createBoardChat(deps: BoardChatDeps): BoardChat {
     if (claim === null) return { status: "failed", step: "send" };
     roomId = claim.roomId;
 
+    const link = cardLink(deps.boardUrl, gate.boardId, gate.cardId);
     try {
       let proseEventId = claim.proseEventId;
       if (proseEventId === null) {
@@ -407,8 +414,8 @@ export function createBoardChat(deps: BoardChatDeps): BoardChat {
           MESSAGE,
           gateTxnId(gateId, "prose"),
           {
-            ...gateV2Content(gate),
-            [GATE_REQUEST_CONTENT_KEY]: gateRequestCard(gate),
+            ...gateV2Content(gate, link),
+            [GATE_REQUEST_CONTENT_KEY]: gateRequestCard(gate, link),
           },
         );
         store.recordGateProse(gateId, proseEventId);
@@ -418,7 +425,7 @@ export function createBoardChat(deps: BoardChatDeps): BoardChat {
         roomId,
         GATE_EVENT_TYPE,
         gateTxnId(gateId, "card"),
-        gateEventContent(gate),
+        gateEventContent(gate, link),
       );
       store.recordGatePosted(gateId, cardEventId);
       log(
@@ -452,6 +459,7 @@ export function createBoardChat(deps: BoardChatDeps): BoardChat {
     sender,
     rooms,
     refuse: refusalFor,
+    boardUrl: deps.boardUrl ?? null,
     held(elicitationId: string, boardId: string) {
       const key = `question\u0000${elicitationId}`;
       if (heldLogged.has(key)) return;
@@ -485,6 +493,7 @@ export function createBoardChat(deps: BoardChatDeps): BoardChat {
     sender,
     rooms,
     refuse: refusalFor,
+    boardUrl: deps.boardUrl ?? null,
     held(key: string, at: string, boardId: string) {
       if (heldLogged.has(key)) return;
       heldLogged.add(key);
@@ -543,6 +552,7 @@ export function createBoardChat(deps: BoardChatDeps): BoardChat {
           },
         }
       : {}),
+    boardUrl: deps.boardUrl ?? null,
     log,
   };
   const repostDeps: RepostDeps = {
@@ -550,6 +560,7 @@ export function createBoardChat(deps: BoardChatDeps): BoardChat {
     sender,
     speaker: rooms.speaker,
     ...(n.reads ? { reads: n.reads } : {}),
+    boardUrl: deps.boardUrl ?? null,
     log,
     now,
   };

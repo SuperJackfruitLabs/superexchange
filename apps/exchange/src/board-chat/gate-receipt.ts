@@ -15,6 +15,7 @@
  * Ported from the AgentPod hub's `settleGateOutcome` (`services/board-chat/gate-decision.ts`).
  */
 import {
+  GATE_CANCELLED_DECISION,
   GATE_OUTCOME_TYPE,
   gateOutcomeBody,
   gateOutcomeContent,
@@ -23,6 +24,7 @@ import type { AppserviceClient } from "../appservice/index.ts";
 import type { GateEvent, Store } from "../store/index.ts";
 import { gateTxnId } from "./gate-offer.ts";
 import type { RoomSender } from "./room-sender.ts";
+import type { BoardGate } from "./superpipeline.ts";
 
 /** How a gate was decided, as its receipt says it. */
 export interface GateDecided {
@@ -33,6 +35,66 @@ export interface GateDecided {
   chosen: { id: string; label: string } | null;
   /** A held approval's release time. */
   heldUntil?: string | null;
+}
+
+/**
+ * What a gate's receipt says, from the board's read of it, or null when the read says nothing a
+ * receipt can. The one mapping, shared by the sweep (`gate-sweep.ts`) and an approval read back
+ * after it was answered in chat (`gate-answer.ts`), so the two never say a gate differently:
+ *
+ * - `resolved` with a decision: that decision, by its decider's label, with the board's choice and
+ *   hold. A held approval pulled back went back for rework: it reads as changes requested, by
+ *   whoever pulled it back, with no choice and no hold, never as an approval that will act (the
+ *   hub's rule).
+ * - `cancelled`: the board ended it without a decision (its card was moved by hand or archived with
+ *   the review pending). Treaty's `cancelled`, naming nobody: the card must close, or it stays
+ *   answerable for a review the board will no longer take.
+ * - anything else (still `pending`, resolved without a decision, a status this build does not
+ *   know): null.
+ *
+ * `known` is what the caller knows when the board does not say: who decided (the person whose
+ * approval the board just took) and the variant they chose. A pull-back ignores it. A label that
+ * cannot be had is null, never an id.
+ */
+export async function decidedOnBoard(
+  gate: BoardGate,
+  labelFor: (principalId: string) => Promise<string | null>,
+  known: {
+    decidedBy?: string;
+    chosen?: { id: string; label: string } | null;
+  } = {},
+): Promise<GateDecided | null> {
+  if (gate.status === "cancelled") {
+    return {
+      decision: GATE_CANCELLED_DECISION,
+      decidedBy: null,
+      chosen: null,
+      heldUntil: null,
+    };
+  }
+  if (gate.status !== "resolved" || gate.decision === null) return null;
+  const label = async (principalId: string | null | undefined) => {
+    if (!principalId) return null;
+    try {
+      return await labelFor(principalId);
+    } catch {
+      return null;
+    }
+  };
+  if (gate.pulledBackBy !== null) {
+    return {
+      decision: "request_changes",
+      decidedBy: await label(gate.pulledBackBy),
+      chosen: null,
+      heldUntil: null,
+    };
+  }
+  return {
+    decision: gate.decision,
+    decidedBy: await label(gate.decidedBy ?? known.decidedBy),
+    chosen: gate.chosen ?? known.chosen ?? null,
+    heldUntil: gate.heldUntil,
+  };
 }
 
 /** Send a gate's receipt into its room: the prose line, then the outcome event at its card. */

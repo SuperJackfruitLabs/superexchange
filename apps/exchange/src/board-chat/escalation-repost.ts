@@ -26,13 +26,11 @@
  * transaction id derived from the join and the escalation, so a retry is the same message.
  */
 import {
-  ELICITATION_REQUEST_CONTENT_KEY,
   GATE_EVENT_TYPE,
   GATE_REQUEST_CONTENT_KEY,
   boundedQuestion,
   decisionNoticeContent,
   deliveryV2Content,
-  elicitationRequestCard,
   gateEventContent,
   gateRequestCard,
   gateV2Content,
@@ -40,7 +38,6 @@ import {
   isDeliveryPending,
   isElicitationPending,
   isGatePending,
-  questionV2Content,
   type DecisionTimeoutDelivery,
 } from "@superjackfruitlabs/treaty-matrix-events";
 import type {
@@ -51,6 +48,7 @@ import type {
   Store,
 } from "../store/index.ts";
 import { attentionCardContent, attentionOffer } from "./attention-card.ts";
+import { cardLink } from "./boards.ts";
 import { followupOffer } from "./followup-card.ts";
 import { gateOffer } from "./gate-offer.ts";
 import {
@@ -59,7 +57,7 @@ import {
   type ChecksRead,
 } from "./notice-post.ts";
 import { decisionCard, hashKey } from "./notices.ts";
-import { questionOffer } from "./question-card.ts";
+import { questionContent, questionOffer } from "./question-card.ts";
 import type { RoomSender } from "./room-sender.ts";
 import { describe } from "./rooms.ts";
 import type { SuperpipelineReads } from "./superpipeline.ts";
@@ -108,6 +106,8 @@ export interface RepostDeps {
   log: (line: string) => void;
   /** The clock a waiting card's age is read against when it is posted again. */
   now?: () => Date;
+  /** The board web app's URL: every card and notice posted again links to its card (`cardLink`). */
+  boardUrl?: string | null;
 }
 
 export type MoveOutcome = "moved" | "not-pending" | "changed" | "settled";
@@ -190,7 +190,11 @@ export async function repostForInvite(
         room.roomId,
         "m.room.message",
         repostTxnId(invite, n.noticeId, "notice"),
-        decisionNoticeContent(d, card.eventId),
+        decisionNoticeContent(
+          d,
+          card.eventId,
+          cardLink(deps.boardUrl, d.boardId, d.cardId),
+        ),
       );
       reposted++;
     } catch (error) {
@@ -271,6 +275,8 @@ function rebuild(
       content,
     );
   const id = d.decisionId;
+  // The link is the decision's card, as when the card was first posted.
+  const link = cardLink(deps.boardUrl, d.boardId, d.cardId);
   if (d.decisionKind === "gate") {
     const g = store.gateEvent(id);
     if (!g?.postedAt || g.outcomePostedAt !== null) return "settled";
@@ -284,13 +290,13 @@ function rebuild(
       was: g.proseEventId ?? g.cardEventId ?? "",
       async post() {
         const eventId = await send("prose", "m.room.message", {
-          ...gateV2Content(fresh),
-          [GATE_REQUEST_CONTENT_KEY]: gateRequestCard(fresh),
+          ...gateV2Content(fresh, link),
+          [GATE_REQUEST_CONTENT_KEY]: gateRequestCard(fresh, link),
         });
         const cardEventId = await send(
           "card",
           GATE_EVENT_TYPE,
-          gateEventContent(fresh),
+          gateEventContent(fresh, link),
         );
         return { eventId, cardEventId };
       },
@@ -322,10 +328,11 @@ function rebuild(
     return {
       was,
       post: async () => ({
-        eventId: await send("prose", "m.room.message", {
-          ...questionV2Content(fresh),
-          [ELICITATION_REQUEST_CONTENT_KEY]: elicitationRequestCard(fresh),
-        }),
+        eventId: await send(
+          "prose",
+          "m.room.message",
+          questionContent(fresh, link),
+        ),
       }),
       move: (to) => store.moveQuestionEvent(id, was, to.eventId),
     };
@@ -346,7 +353,7 @@ function rebuild(
         eventId: await send(
           "prose",
           "m.room.message",
-          deliveryV2Content(fresh),
+          deliveryV2Content(fresh, link),
         ),
       }),
       move: (to) => store.moveFollowupEvent(id, was, to.eventId),
@@ -368,7 +375,7 @@ function rebuild(
       eventId: await send(
         "prose",
         "m.room.message",
-        attentionCardContent(fresh, (deps.now ?? (() => new Date()))()),
+        attentionCardContent(fresh, (deps.now ?? (() => new Date()))(), link),
       ),
     }),
     move: (to) => store.moveAttentionEvent(key, was, to.eventId),
@@ -479,7 +486,7 @@ async function moveChecksCardBelow(
     room.roomId,
     "m.room.message",
     repostTxnId(invite, n.noticeId, "card"),
-    checksWaitingCardContent(w, checks),
+    checksWaitingCardContent(w, checks, deps.boardUrl),
   );
   return settleMove(deps, invite, n, room, was, copy, () =>
     deps.store.moveChecksWaiting(d.boardId, d.decisionId, was, copy),

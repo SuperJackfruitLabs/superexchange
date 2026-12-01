@@ -93,6 +93,13 @@ export interface Config {
   orgPlaneCredential: ServiceCredential;
   /** SuperPipeline's API URL, and the audience of every assertion asked for it. */
   superpipelineUrl: string;
+  /**
+   * The board web app's base URL (`SUPERPIPELINE_BOARD_URL`, the AgentPod hub's setting of the
+   * same name): a card posted in a room links to `<url>/b/<board>/c/<card>`, which everyone in
+   * the room sees. https, without a user, password, query or fragment. Null when unset, and then
+   * no card carries a link.
+   */
+  boardUrl: string | null;
   /** How often the gate sweep asks each enabled board, in seconds (`SUPEREXCHANGE_SWEEP_SECONDS`). */
   sweepSeconds: number;
   /** The superdial token service's settings; null when it is off. */
@@ -165,6 +172,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const orgPlaneUrl = read("ORG_PLANE_URL");
   const rawCredential = read("ORG_PLANE_SERVICE_CREDENTIAL");
   const superpipelineUrl = read("SUPERPIPELINE_URL");
+  // Optional: unset or blank, cards carry no link.
+  const boardUrl = env.SUPERPIPELINE_BOARD_URL?.trim() ?? "";
 
   for (const [name, value] of [
     ["MATRIX_HOMESERVER_URL", homeserverUrl],
@@ -174,6 +183,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (value !== "" && !isHttpUrl(value)) {
       problems.push(`${name} is not an http(s) URL`);
     }
+  }
+  if (boardUrl !== "" && !isPlainHttpsUrl(boardUrl)) {
+    problems.push(
+      "SUPERPIPELINE_BOARD_URL is not an https URL without a user, password, query or fragment",
+    );
   }
   const credential = SERVICE_CREDENTIAL.exec(rawCredential);
   if (rawCredential !== "" && credential === null) {
@@ -281,6 +295,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       secret: credential?.[2] ?? "",
     },
     superpipelineUrl,
+    boardUrl: boardUrl === "" ? null : boardUrl,
     sweepSeconds,
     superdial,
   };
@@ -335,6 +350,27 @@ function readSuperdial(
     hubUrl,
     membershipToken: value("SUPERDIAL_MEMBERSHIP_TOKEN"),
   };
+}
+
+/**
+ * Is this a base URL a card may link from, shown to everyone in a board room? `https://` with a
+ * host and no space or angle bracket (treaty's `isHttpsUrl`), and nothing a link must not carry or
+ * that would break `<url>/b/<board>/c/<card>`: no user or password, no query, no fragment. A path
+ * prefix is allowed.
+ */
+function isPlainHttpsUrl(value: string): boolean {
+  if (!/^https:\/\/[^\s<>?#]+$/.test(value)) return false;
+  try {
+    const u = new URL(value);
+    return (
+      u.protocol === "https:" &&
+      u.hostname !== "" &&
+      u.username === "" &&
+      u.password === ""
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isHttpUrl(value: string): boolean {

@@ -29,19 +29,15 @@
  * Reminders and escalations are not swept: they arrive from the relay (`notices.ts`), and an
  * unposted one is tried again by the notice retry.
  */
-import {
-  GATE_CANCELLED_DECISION,
-  isGatePending,
-} from "@superjackfruitlabs/treaty-matrix-events";
+import { isGatePending } from "@superjackfruitlabs/treaty-matrix-events";
 import type { Store } from "../store/index.ts";
 import { AccountsError } from "./accounts.ts";
 import type { BoardChat } from "./gate-card.ts";
-import type { GateDecided } from "./gate-receipt.ts";
+import { decidedOnBoard } from "./gate-receipt.ts";
 import { intakeGate } from "./gates.ts";
 import { describe as describeClientError } from "./rooms.ts";
 import {
   SuperpipelineError,
-  type BoardGate,
   type SuperpipelineReads,
 } from "./superpipeline.ts";
 import { startSweeper, type Sweeper, type SweeperOptions } from "./sweeper.ts";
@@ -149,7 +145,7 @@ export async function sweepGates(
       if (stillPending.has(gateId)) continue;
       try {
         const gate = await deps.board.gate(boardId, gateId);
-        const decided = await decidedOf(deps, gate);
+        const decided = await decidedOnBoard(gate, (id) => deps.labelFor(id));
         // Absence is not a decision: a gate the board cannot say how was decided is left alone.
         if (decided === null) continue;
         const outcome = await deps.chat.settle(gateId, decided);
@@ -176,54 +172,6 @@ export async function sweepGates(
     );
   }
   return result;
-}
-
-/**
- * What a held gate's receipt says, from the board's read of it, or null when the read says nothing
- * a receipt can:
- *
- * - `resolved` with a decision: that decision, by its decider's label. A held approval pulled back
- *   went back for rework: it reads as changes requested, by whoever pulled it back, never as an
- *   approval that will act (the hub's rule).
- * - `cancelled`: the board ended it without a decision (its card was moved by hand or archived with
- *   the review pending). Treaty's `cancelled`, naming nobody: the card must close, or it stays
- *   answerable for a review the board will no longer take.
- * - anything else (still `pending` though unlisted, resolved without a decision, a status this
- *   build does not know): null.
- */
-async function decidedOf(
-  deps: GateSweepDeps,
-  gate: BoardGate,
-): Promise<GateDecided | null> {
-  if (gate.status === "cancelled") {
-    return {
-      decision: GATE_CANCELLED_DECISION,
-      decidedBy: null,
-      chosen: null,
-      heldUntil: null,
-    };
-  }
-  if (gate.status !== "resolved" || gate.decision === null) return null;
-  const pulledBack = gate.pulledBackBy !== null;
-  const decider = pulledBack ? gate.pulledBackBy : gate.decidedBy;
-  return {
-    decision: pulledBack ? "request_changes" : gate.decision,
-    decidedBy: decider ? await label(deps, decider) : null,
-    chosen: pulledBack ? null : gate.chosen,
-    heldUntil: pulledBack ? null : gate.heldUntil,
-  };
-}
-
-/** A decider's label for the receipt; null when the plane cannot say, never their id. */
-async function label(
-  deps: GateSweepDeps,
-  principalId: string,
-): Promise<string | null> {
-  try {
-    return await deps.labelFor(principalId);
-  } catch {
-    return null;
-  }
 }
 
 export type GateSweeper = Sweeper;

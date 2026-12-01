@@ -70,6 +70,7 @@ import {
   type Accounts,
   type ServiceTokens,
 } from "./accounts.ts";
+import { cardLink } from "./boards.ts";
 import { NOTICE_TYPES, unsayable, type Unsayable } from "./notices.ts";
 import type { RoomRefusal, RoomSender } from "./room-sender.ts";
 import {
@@ -157,6 +158,11 @@ export interface NoticePostDeps {
   checks?: ChecksRead;
   /** How a sentence names a principal; null when it cannot. */
   labelFor?(principalId: string): Promise<string | null>;
+  /**
+   * The board web app's URL: an escalation and a checks.waiting card link to the card
+   * (`cardLink`). Null or absent, they link nowhere.
+   */
+  boardUrl?: string | null;
   log: (line: string) => void;
 }
 
@@ -393,7 +399,10 @@ export async function readWaitingChecks(
   return checksV2(read.checks);
 }
 
-/** The checks.waiting card's content: treaty's, from what was recorded and the checks read now. */
+/**
+ * The checks.waiting card's content: treaty's, from what was recorded and the checks read now,
+ * linking to the card when the board's URL is set.
+ */
 export function checksWaitingCardContent(
   w: {
     boardId: string;
@@ -403,15 +412,19 @@ export function checksWaitingCardContent(
     stageName?: string | null;
   },
   checks: CheckV2[],
+  boardUrl: string | null | undefined,
 ): Record<string, unknown> {
-  return checksWaitingContent({
-    boardId: w.boardId,
-    cardId: w.cardId,
-    cardTitle: w.cardTitle,
-    stageKey: w.stageKey,
-    stageName: w.stageName ?? null,
-    checks,
-  });
+  return checksWaitingContent(
+    {
+      boardId: w.boardId,
+      cardId: w.cardId,
+      cardTitle: w.cardTitle,
+      stageKey: w.stageKey,
+      stageName: w.stageName ?? null,
+      checks,
+    },
+    cardLink(boardUrl, w.boardId, w.cardId),
+  );
 }
 
 /**
@@ -444,7 +457,7 @@ async function postChecksWaitingCard(
     room.roomId,
     "m.room.message",
     checksWaitingTxnId(d.boardId, d.decisionId),
-    checksWaitingCardContent(w, checks),
+    checksWaitingCardContent(w, checks, deps.boardUrl),
   );
   store.recordChecksWaitingPosted(d.boardId, d.decisionId, eventId);
   return eventId;
@@ -504,13 +517,17 @@ async function compose(deps: NoticePostDeps, n: Notice): Promise<Said> {
   const text = (body: string) => ({ msgtype: "m.text", body, ...inReply });
   switch (n.notice) {
     case "reminded":
-    case "escalated":
+    case "escalated": {
+      const d = n.body as DecisionTimeoutDelivery;
+      // Treaty carries the link on an escalation only; a reminder never has one.
       return {
         prose: decisionNoticeContent(
-          n.body as DecisionTimeoutDelivery,
+          d,
           replyTo,
+          cardLink(deps.boardUrl, d.boardId, d.cardId),
         ),
       };
+    }
     case "approval_recorded": {
       const d = n.body as GateApprovalRecordedDelivery;
       const approval = approvalV2(d.approval);

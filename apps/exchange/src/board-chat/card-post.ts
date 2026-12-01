@@ -54,6 +54,8 @@ export interface CardPostDeps {
   ): RoomRefusal | null;
   /** Log a card's hold once, under its key. */
   held(key: string, at: string, boardId: string): void;
+  /** The board web app's URL; null or absent, the card links nowhere (`cardLink`). */
+  boardUrl?: string | null;
   log: (line: string) => void;
 }
 

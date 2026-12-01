@@ -10,8 +10,10 @@ to the board's room; you answer there, and we carry that answer back without cha
 
 A `gate.pending` from the relay, for an opted-in and enabled board, is recorded once and posted
 after a person has joined the room (see [Board rooms](/board-chat/rooms/)). The post is two
-messages, both built by treaty: the [gate.v2](https://treaty.superjackfruit.com/matrix/cards/superpipeline-gate-v2/) prose message and the [gate card](https://treaty.superjackfruit.com/matrix/cards/superpipeline-gate/). Gates not yet posted
-are tried again at boot, when a person joins, and by the [sweep](/board-chat/sweeps/).
+messages, both built by treaty: the [gate.v2](https://treaty.superjackfruit.com/matrix/cards/superpipeline-gate-v2/) prose message and the [gate card](https://treaty.superjackfruit.com/matrix/cards/superpipeline-gate/). With
+`SUPERPIPELINE_BOARD_URL` set (an https base URL), both link to the card on the board
+(`deep_link`, `<url>/b/<board>/c/<card>`), which everyone in the room sees. Gates not yet posted are tried again at boot, when a person joins, and
+by the [sweep](/board-chat/sweeps/).
 
 ## When an answer counts
 
@@ -66,6 +68,22 @@ card, which a client closes the card by. It is sent in either of two cases, whic
 Both claim the same outcome before anything is sent, and both send under the same transaction
 ids, so even a retry is answered by the homeserver with the first send's event. A gate decided
 before it was ever posted is never posted.
+
+An approval the board took is read back from the board before its receipt, because taken is not
+always passed:
+
+- **Held until its release time.** The receipt says when it goes ahead unless pulled back, and
+  carries `held_until`.
+- **A quorum gate.** Only the approval that completes it gets the receipt, at once, with the
+  board's decision (its delivery rule may have made it manual), decider, choice and hold. An
+  approval short of the quorum gets no receipt; the board's progress notice says how many more.
+- **Pulled back already.** A held approval pulled back before the read is said as changes
+  requested, by whoever pulled it back, with no hold: the sweep's own reading of the board, used
+  for both, so a receipt never depends on which of the two saw the gate first.
+- **Still pending, or the read fails.** A gate the board still reads as pending is recorded and
+  nothing is said. A read that takes more than 4 seconds has failed: answers are carried one at a
+  time, so one slow board must not hold the rest. A quorum gate whose read fails is left to the
+  sweep; any other gate gets its receipt from the answer, without a release time.
 
 ## Quorum, pull-backs and held approvals
 

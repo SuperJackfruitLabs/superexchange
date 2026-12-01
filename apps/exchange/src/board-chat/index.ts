@@ -76,12 +76,14 @@ export {
   ALREADY_DECIDED_TEXT,
   IDENTITY_UNAVAILABLE_TEXT,
   LINK_HINT_TEXT,
+  READ_BACK_MS,
   createGateAnswers,
   type AnswerOutcome,
   type GateAnswers,
   type GateAnswersDeps,
 } from "./gate-answer.ts";
 export {
+  decidedOnBoard,
   sendGateReceipt,
   settleGate,
   type GateDecided,

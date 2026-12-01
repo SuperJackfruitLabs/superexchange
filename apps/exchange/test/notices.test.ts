@@ -284,6 +284,7 @@ interface Admin {
 
 function setup({
   clock = null as { now: Date } | null,
+  boardUrl = null as string | null,
   org = "org_1",
   admins = [
     { id: "prn_a11ce000000000000006", role: "owner", mxid: BEA },
@@ -461,6 +462,7 @@ function setup({
     },
     log,
     ...(clock ? { now: () => clock.now } : {}),
+    ...(boardUrl ? { boardUrl } : {}),
   });
   for (const [boardId, roomId] of [
     [BOARD, ROOM],
@@ -1210,6 +1212,109 @@ describe("an invited admin who joins", () => {
     expect(s.board.calls).toEqual([]);
     await s.deliver(override(moved, {}, { id: "$o2" }));
     expect(s.board.calls).toHaveLength(1);
+  });
+});
+
+// ── the card's link ─────────────────────────────────────────────────────────
+
+describe("with the board's URL set, the card's link", () => {
+  const BOARD_URL = "https://board.example";
+  const LINK = `${BOARD_URL}/b/${BOARD}/c/${CARD}`;
+
+  test("is carried by an escalation, never by a reminder (treaty's rule)", async () => {
+    const s = setup({ boardUrl: BOARD_URL });
+    const g = await s.gate();
+    await s.notice(DECISION_REMINDED_V1, timeout());
+    await s.notice(DECISION_ESCALATED_V1, escalation());
+    const reminded = s.marked(DECISION_REMINDED_SUITE_TYPE)[0]?.content;
+    expect(reminded).toEqual(decisionNoticeContent(timeout(), g.prose, LINK));
+    expect(reminded).not.toHaveProperty("deep_link");
+    const escalated = s.marked(DECISION_ESCALATED_SUITE_TYPE)[0]?.content;
+    expect(escalated).toEqual(
+      decisionNoticeContent(escalation(), g.prose, LINK),
+    );
+    expect(escalated?.deep_link).toBe(LINK);
+  });
+
+  test("is carried by an overdue checks card, first posted and moved below", async () => {
+    const s = setup({ boardUrl: BOARD_URL });
+    await s.notice(
+      DECISION_ESCALATED_V1,
+      escalation({ decisionKind: "checks", decisionId: "arr_1" }),
+    );
+    await s.deliver(join(BEA));
+    const cards = s.marked(CHECKS_WAITING_TYPE);
+    expect(cards).toHaveLength(2);
+    for (const card of cards) expect(card.content.deep_link).toBe(LINK);
+    for (const notice of s.marked(DECISION_ESCALATED_SUITE_TYPE))
+      expect(notice.content.deep_link).toBe(LINK);
+  });
+
+  test("is carried by every card moved below for an admin who joins, and by the notice again", async () => {
+    const s = setup({ boardUrl: BOARD_URL });
+    await s.gate();
+    await intakeQuestion(s.store, questionBody());
+    await s.chat.postQuestion("elc_1");
+    intakeFollowup(s.store, followupBody());
+    await s.chat.postFollowup("gate_8f3a");
+    intakeAttention(s.store, attentionBody());
+    await s.chat.postAttention({
+      boardId: BOARD,
+      cardId: CARD,
+      waitId: "wait_0123456789abcdef",
+    });
+    for (const [kind, id] of [
+      ["gate", "gte_1"],
+      ["question", "elc_1"],
+      ["delivery", "gate_8f3a"],
+      ["attention", "wait_0123456789abcdef"],
+    ] as const)
+      await s.notice(
+        DECISION_ESCALATED_V1,
+        escalation({ decisionKind: kind, decisionId: id }),
+      );
+    s.state.pending = {
+      gate: [gateBody()],
+      question: [questionBody()],
+      delivery: [followupBody()],
+      attention: [attentionBody()],
+    };
+    const before = s.hs.sent.length;
+    await s.deliver(join(BEA));
+    const after = s.hs.sent.slice(before);
+    // Each kind's card moved, and each notice said again.
+    const moved = after.filter(
+      (e) =>
+        e.type === GATE_EVENT_TYPE ||
+        (e.content.suite_event_type !== undefined &&
+          e.content.suite_event_type !== DECISION_ESCALATED_SUITE_TYPE),
+    );
+    expect(moved.map((e) => e.content.suite_event_type ?? e.type)).toEqual([
+      expect.any(String),
+      GATE_EVENT_TYPE,
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+    ]);
+    for (const e of moved) expect(e.content.deep_link).toBe(LINK);
+    const again = after.filter(
+      (e) => e.content.suite_event_type === DECISION_ESCALATED_SUITE_TYPE,
+    );
+    expect(again).toHaveLength(4);
+    for (const e of again) expect(e.content.deep_link).toBe(LINK);
+  });
+
+  test("is carried by nothing when the board's URL is unset", async () => {
+    const s = setup();
+    await s.gate();
+    await s.notice(DECISION_ESCALATED_V1, escalation());
+    await s.notice(
+      DECISION_ESCALATED_V1,
+      escalation({ decisionKind: "checks", decisionId: "arr_1" }),
+    );
+    s.state.pending.gate = [gateBody()];
+    await s.deliver(join(BEA));
+    expect(JSON.stringify(s.hs.sent)).not.toContain("deep_link");
   });
 });
 
