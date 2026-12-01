@@ -29,6 +29,7 @@ is listed at once, so one repair pass can clear the whole set.
 | `SUPEREXCHANGE_DATA_DIR` | `/data` | The directory the store's database (`superexchange.sqlite`) and the crypto store (`crypto/`) live in. Must be an absolute path |
 | `PORT` | `8080` (`8795` in the container image) | Where it listens |
 | `SUPEREXCHANGE_SWEEP_SECONDS` | `60` | How often the gate, question, follow-up and waiting-card sweeps ask each enabled board, and unposted notices are tried again. Whole seconds from 15 to 86400 |
+| `SUPERPIPELINE_BOARD_URL` | unset | The board web app's origin, the AgentPod hub's setting of the same name. Every card posted in a room (a gate, a question, a follow-up, a waiting card, an overdue checks card) and every escalation then links to `<url>/b/<board>/c/<card>`; unset, nothing carries a link. A broker approval request belongs to no card and never links. An http(s) URL |
 | `SUPEREXCHANGE_PLAINTEXT_ROOMS` | `off` | `on` makes new rooms without end-to-end encryption. Refused unless `MATRIX_SERVER_NAME` starts with `staging-`. With it on, the crypto passphrase may be unset, and then nothing is encrypted or decrypted |
 
 ## superdial's token service

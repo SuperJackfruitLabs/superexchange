@@ -4,6 +4,23 @@
  * here, once, for every caller.
  */
 
+import { boardLink } from "@superjackfruitlabs/treaty-matrix-events";
+
+/**
+ * Where a card's link goes: treaty's `boardLink`, `<boardUrl>/b/<board>/c/<card>`, the AgentPod
+ * hub's shape for `SUPERPIPELINE_BOARD_URL`. Undefined, so the card carries no `deep_link`, when no
+ * board URL is set, or when there is no card: a SuperToolkit approval request belongs to no card,
+ * and a link to `/c/` would open nothing (treaty's question.v2 refuses one there).
+ */
+export function cardLink(
+  boardUrl: string | null | undefined,
+  boardId: string,
+  cardId: string,
+): string | undefined {
+  if (!boardUrl || cardId === "") return undefined;
+  return boardLink(boardUrl, boardId, cardId);
+}
+
 /** A SuperPipeline board id: `brd_` and up to 64 letters, digits, `_` or `-`. */
 export const BOARD_ID = /^brd_[A-Za-z0-9_-]{1,64}$/;
 

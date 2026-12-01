@@ -29,6 +29,7 @@ import {
   type DeliveryPendingDelivery,
 } from "@superjackfruitlabs/treaty-matrix-events";
 import type { FollowupEvent, FollowupOffer, Store } from "../store/index.ts";
+import { cardLink } from "./boards.ts";
 import {
   postCard,
   type CardPostDeps,
@@ -124,7 +125,8 @@ export async function postFollowup(
       ),
     recordPosted: (eventId) => store.recordFollowupPosted(gateId, eventId),
     txnId: followupTxnId(gateId, "prose"),
-    content: () => deliveryV2Content(d),
+    content: () =>
+      deliveryV2Content(d, cardLink(deps.boardUrl, d.boardId, d.cardId)),
   });
 }
 

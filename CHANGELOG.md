@@ -5,6 +5,17 @@ and puts the release before it back when the checks fail.
 
 ## Unreleased
 
+- Cards link to the board. With the new optional setting `SUPERPIPELINE_BOARD_URL` (the board web
+  app's origin, the AgentPod hub's setting of the same name), every gate, question, follow-up,
+  waiting card, overdue checks card and escalation posted in a room, and every card moved below for
+  an admin who joined, carries `deep_link` to `<url>/b/<board>/c/<card>`, in the hub's shape.
+  Unset, nothing links, as before. A broker approval request belongs to no card and never links.
+- An approval answered in chat is read back from the board before its receipt, as the hub does.
+  An approval held until its release time says when it goes ahead, and the receipt carries
+  `held_until`. The approval that completes a quorum gate gets its receipt at once, with the
+  board's decision, decider, choice and hold; before, it waited for the next sweep. A gate the
+  board still reads as pending is recorded and nothing is said.
+
 ## v0.0.8 — 2026-11-29
 
 - Board rooms are made on homeservers whose default room version is 12 or later (tuwunel 2.x).

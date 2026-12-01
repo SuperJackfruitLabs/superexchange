@@ -93,6 +93,12 @@ export interface Config {
   orgPlaneCredential: ServiceCredential;
   /** SuperPipeline's API URL, and the audience of every assertion asked for it. */
   superpipelineUrl: string;
+  /**
+   * The board web app's origin (`SUPERPIPELINE_BOARD_URL`, the AgentPod hub's setting of the same
+   * name): a card posted in a room links to `<url>/b/<board>/c/<card>`. Null when unset, and then
+   * no card carries a link.
+   */
+  boardUrl: string | null;
   /** How often the gate sweep asks each enabled board, in seconds (`SUPEREXCHANGE_SWEEP_SECONDS`). */
   sweepSeconds: number;
   /** The superdial token service's settings; null when it is off. */
@@ -165,11 +171,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const orgPlaneUrl = read("ORG_PLANE_URL");
   const rawCredential = read("ORG_PLANE_SERVICE_CREDENTIAL");
   const superpipelineUrl = read("SUPERPIPELINE_URL");
+  // Optional: unset or blank, cards carry no link.
+  const boardUrl = env.SUPERPIPELINE_BOARD_URL?.trim() ?? "";
 
   for (const [name, value] of [
     ["MATRIX_HOMESERVER_URL", homeserverUrl],
     ["ORG_PLANE_URL", orgPlaneUrl],
     ["SUPERPIPELINE_URL", superpipelineUrl],
+    ["SUPERPIPELINE_BOARD_URL", boardUrl],
   ] as const) {
     if (value !== "" && !isHttpUrl(value)) {
       problems.push(`${name} is not an http(s) URL`);
@@ -281,6 +290,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       secret: credential?.[2] ?? "",
     },
     superpipelineUrl,
+    boardUrl: boardUrl === "" ? null : boardUrl,
     sweepSeconds,
     superdial,
   };

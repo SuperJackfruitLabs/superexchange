@@ -98,6 +98,16 @@ const accounts = createAccounts({
 // Named for the board that verifies it: SuperPipeline checks `aud` against its own URL.
 const mint = (subject: { principalId: string; senderMxid: string }) =>
   accounts.assert({ ...subject, audience: config.superpipelineUrl });
+// This service's own token, for reading only: SuperPipeline checks `aud` against its URL. One
+// holder for the sweeps, the notices, the approval-request rule and reading a gate back.
+const serviceTokens = createServiceTokens({
+  accounts,
+  audience: config.superpipelineUrl,
+});
+const reads = createSuperpipelineReads({
+  baseUrl: config.superpipelineUrl,
+  tokens: serviceTokens,
+});
 const answers = createGateAnswers({
   store,
   client: sender,
@@ -109,6 +119,9 @@ const answers = createGateAnswers({
       // Named for the board that verifies it: SuperPipeline checks `aud` against its own URL.
       mint,
     }),
+  // An approval taken is read back: a quorum's completing approval and a held one say so.
+  readGate: (boardId, gateId) => reads.gate(boardId, gateId),
+  labelFor: (principalId) => accounts.principalLabel(principalId),
   log,
 });
 const questions = createQuestionAnswers({
@@ -168,16 +181,6 @@ const overrides = createCheckOverrides({
     }),
   log,
 });
-// This service's own token, for reading only: SuperPipeline checks `aud` against its URL. One
-// holder for the sweeps, the notices and the approval-request rule.
-const serviceTokens = createServiceTokens({
-  accounts,
-  audience: config.superpipelineUrl,
-});
-const reads = createSuperpipelineReads({
-  baseUrl: config.superpipelineUrl,
-  tokens: serviceTokens,
-});
 const boardChat = createBoardChat({
   store,
   sender,
@@ -199,6 +202,8 @@ const boardChat = createBoardChat({
     labelFor: (principalId) => accounts.principalLabel(principalId),
     reads,
   },
+  // Unset, no card links anywhere.
+  boardUrl: config.boardUrl,
   log,
 });
 const approvalRequestAllowed = createApprovalScope({

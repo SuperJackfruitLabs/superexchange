@@ -218,7 +218,10 @@ function setup({
   plaintextRooms = true,
   clock = { now: new Date(SOON) },
   crypto = null as RoomCrypto | null,
+  boardUrl,
 }: {
+  /** The board web app's URL; unset, no card links anywhere. */
+  boardUrl?: string;
   joined?: boolean;
   plaintextRooms?: boolean;
   clock?: { now: Date };
@@ -290,6 +293,7 @@ function setup({
     crypto: null,
     followups,
     attention,
+    ...(boardUrl ? { boardUrl } : {}),
     log,
     now: () => clock.now,
   });
@@ -850,6 +854,35 @@ describe("delivery.answer.v2", () => {
 
 // ── a waiting card in the room ──────────────────────────────────────────────
 
+describe("a follow-up and a waiting card link to their card when the board's URL is set", () => {
+  test("a follow-up's delivery.v2 carries the link, in the hub's shape", async () => {
+    const s = setup({ boardUrl: "https://board.example/" });
+    await s.owe();
+    const link = `https://board.example/b/${BOARD}/c/crd_6b40`;
+    expect(s.hs.sent[0]?.content).toEqual(deliveryV2Content(owed(), link));
+    expect(s.hs.sent[0]?.content.deep_link).toBe(link);
+  });
+
+  test("a waiting card's attention.v2 carries the link, its raised line kept", async () => {
+    const s = setup({
+      boardUrl: "https://board.example",
+      clock: { now: new Date("2026-11-13T10:30:00.000Z") },
+    });
+    await s.wait();
+    const link = `https://board.example/b/${BOARD}/c/${blocked().cardId}`;
+    const content = s.hs.sent[0]?.content ?? {};
+    expect(content.deep_link).toBe(link);
+    expect(content).toEqual(
+      attentionCardContent(
+        blocked(),
+        new Date("2026-11-13T10:30:00.000Z"),
+        link,
+      ),
+    );
+    expect(String(content.summary)).toStartWith("Raised 8 Nov");
+  });
+});
+
 describe("a waiting card is posted into its board's room", () => {
   test("as one message: treaty's attention.v2, and what it offered recorded", async () => {
     const s = setup();
@@ -956,6 +989,9 @@ describe("a waiting card raised long before it is posted", () => {
       if (ts === undefined) delete d.ts;
       else d.ts = ts;
       expect(attentionCardContent(d, late)).toEqual(attentionV2Content(d));
+      expect(attentionCardContent(d, late, "https://b.example/x")).toEqual(
+        attentionV2Content(d, "https://b.example/x"),
+      );
     }
   });
 

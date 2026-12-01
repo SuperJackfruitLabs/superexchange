@@ -40,6 +40,7 @@ import type {
   WaitKey,
 } from "../store/index.ts";
 import { waitKeyOf } from "./attention.ts";
+import { cardLink } from "./boards.ts";
 import {
   postCard,
   type CardPostDeps,
@@ -137,20 +138,22 @@ export function raisedLine(ts: unknown, postedAt: Date): string | null {
 
 /**
  * A waiting card's message as posted at `postedAt`: treaty's attention.v2, its summary led by
- * `raisedLine` when the card was raised an hour or more before. Built by treaty either way; only
- * the summary it is given differs, so the prose and the client's summary field both say it.
+ * `raisedLine` when the card was raised an hour or more before, and linking to the card when
+ * `link` is given. Built by treaty either way; only the summary it is given differs, so the prose
+ * and the client's summary field both say it.
  */
 export function attentionCardContent(
   d: AttentionPendingDelivery,
   postedAt: Date,
+  link?: string,
 ): Record<string, unknown> {
   const raised = raisedLine(d.ts, postedAt);
-  if (raised === null) return attentionV2Content(d);
+  if (raised === null) return attentionV2Content(d, link);
   const said =
     typeof d.summary === "string" && d.summary.trim() !== ""
       ? `${raised} ${d.summary}`
       : raised;
-  return attentionV2Content({ ...d, summary: said });
+  return attentionV2Content({ ...d, summary: said }, link);
 }
 
 export type AttentionPostOutcome =
@@ -209,7 +212,12 @@ export async function postAttention(
       store.claimAttentionEvent(wait, roomId, attentionOffer(d)),
     recordPosted: (eventId) => store.recordAttentionPosted(wait, eventId),
     txnId: attentionTxnId(wait, "prose"),
-    content: () => attentionCardContent(d, (deps.now ?? (() => new Date()))()),
+    content: () =>
+      attentionCardContent(
+        d,
+        (deps.now ?? (() => new Date()))(),
+        cardLink(deps.boardUrl, d.boardId, d.cardId),
+      ),
   });
 }
 

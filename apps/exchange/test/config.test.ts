@@ -49,9 +49,30 @@ describe("loadConfig", () => {
         secret: "plane-secret-for-tests",
       },
       superpipelineUrl: "https://pipeline.example",
+      boardUrl: null,
       sweepSeconds: 60,
       superdial: null,
     });
+  });
+
+  test("the board web app's URL is optional, an http(s) URL when set, and links nothing when unset", () => {
+    expect(
+      loadConfig({
+        ...FULL,
+        SUPERPIPELINE_BOARD_URL: " https://app.pipeline.example ",
+      }).boardUrl,
+    ).toBe("https://app.pipeline.example");
+    expect(loadConfig({ ...FULL, SUPERPIPELINE_BOARD_URL: "" }).boardUrl).toBe(
+      null,
+    );
+    expect(
+      loadConfig({ ...FULL, SUPERPIPELINE_BOARD_URL: "  " }).boardUrl,
+    ).toBe(null);
+    for (const bad of ["app.pipeline.example", "ftp://app.pipeline.example"]) {
+      expect(problems({ ...FULL, SUPERPIPELINE_BOARD_URL: bad })).toEqual([
+        "SUPERPIPELINE_BOARD_URL is not an http(s) URL",
+      ]);
+    }
   });
 
   test("the sweep interval is whole seconds from 15 to a day, 60 when unset", () => {
@@ -269,6 +290,7 @@ describe("loadConfig", () => {
       ORG_PLANE_URL: "not-a-plane-url",
       ORG_PLANE_SERVICE_CREDENTIAL: "svc_short:plane-secret-for-tests",
       SUPERPIPELINE_URL: "not-a-pipeline-url",
+      SUPERPIPELINE_BOARD_URL: "not-a-board-url",
       SUPEREXCHANGE_CRYPTO_PASSPHRASE: "short-passphrase",
     };
     let message = "";

@@ -26,8 +26,12 @@
  *
  * Then the plane asserts the sender for SuperPipeline (its `sub` must be the principal resolved
  * above), the board resolves the gate as that person, and one receipt is posted: the prose line
- * and the `GATE_OUTCOME_TYPE` event pointing at the card. A refusal the board gives back leaves the
- * gate open and the outcome claim given back, except `GATE_NOT_PENDING`, which says it is closed.
+ * and the `GATE_OUTCOME_TYPE` event pointing at the card. An approval is read back from the board
+ * first (`readGate`), as the hub does: a quorum gate gets its receipt only from the approval that
+ * completed it, with the board's decision; an approval held until its release time says so
+ * (`held_until`); a gate the board still reads as pending is recorded, and nothing is said. A
+ * refusal the board gives back leaves the gate open and the outcome claim given back, except
+ * `GATE_NOT_PENDING`, which says it is closed.
  *
  * Steps 1 to 6 refuse silently, as the hub does, except a plane that cannot be reached: a person
  * who tapped Approve and saw nothing would tap again or give up, so that is said in the room. A
@@ -54,7 +58,12 @@ import {
   NAMESPACE_USER_PREFIX,
   describe as describeClientError,
 } from "./rooms.ts";
-import type { ResolveInput, ResolveResult } from "./superpipeline.ts";
+import {
+  SuperpipelineError,
+  type BoardGate,
+  type ResolveInput,
+  type ResolveResult,
+} from "./superpipeline.ts";
 
 /** What a person is told when the organization plane cannot say who they are. */
 export const IDENTITY_UNAVAILABLE_TEXT =
@@ -126,6 +135,15 @@ export interface GateAnswersDeps {
   accounts: Pick<Accounts, "principalForMatrixId">;
   /** Resolve the gate at SuperPipeline as the person (`resolveGateAtSuperpipeline`). */
   resolveGate(input: ResolveInput): Promise<ResolveResult>;
+  /**
+   * The board's read of a gate (`SuperpipelineReads.gate`), asked only after the board took an
+   * approval, because taken is not passed: a quorum gate short of its approvals stays pending, and
+   * an approval may be held until its release time, which the receipt names. Absent or failing: a
+   * single-approval gate gets its receipt as before, and a quorum gate is left to the sweep.
+   */
+  readGate?(boardId: string, gateId: string): Promise<BoardGate>;
+  /** How a receipt names the principal the board says decided; null when it cannot. */
+  labelFor?(principalId: string): Promise<string | null>;
   log: (line: string) => void;
   now?: () => Date;
 }
@@ -286,19 +304,49 @@ export function createGateAnswers(deps: GateAnswersDeps): GateAnswers {
     }
 
     if (result.ok) {
-      // A quorum gate: the board taking an approval is not the gate passing. The hub reads the
-      // gate back to tell; this service does not yet, so the outcome is given back for the next
-      // approver and no receipt is claimed.
+      const chose = option?.meaning === "approve" && chosen ? chosen : null;
+      // An approval taken is not an approval passed: only the board's read says whether there is
+      // an outcome, and whether it waits for its release time (the hub's `handleGateDecision`).
+      const read = approving ? await readBack(gate.boardId, at, parsed) : null;
       if (offer?.quorum && approving) {
+        // A quorum gate: the receipt only when this approval completed it, with the board's
+        // decision (its delivery rule may have made it manual), decider, choice and hold. Short of
+        // its approvals, the board's `gate.approval_recorded` says the progress (`notice-post.ts`),
+        // and a read that failed leaves the outcome to the sweep; both give the claim back for the
+        // next approver.
+        if (read === null || read.status !== "resolved" || !read.decision) {
+          store.releaseGateOutcome(parsed.gateId);
+          log(
+            `board-chat: an approval of quorum ${at} was recorded; the gate is not resolved (${read === null ? "unread" : read.status.slice(0, 32)})`,
+          );
+          return { status: "recorded" };
+        }
+        log(`board-chat: ${at} resolved from chat on ${gate.boardId}`);
+        await postReceipt(gate, {
+          decision: read.decision,
+          decidedBy: await deciderLabel(read.decidedBy, principal),
+          chosen: read.chosen ?? chose,
+          heldUntil: read.heldUntil,
+        });
+        return { status: "resolved" };
+      }
+      // A gate recorded without a quorum the board still reads as pending needed more approvers
+      // than it said: recorded, not passed. Nothing is said; the sweep or the board's progress
+      // notice speaks for it.
+      if (read?.status === "pending") {
         store.releaseGateOutcome(parsed.gateId);
-        log(`board-chat: an approval of quorum ${at} was recorded`);
+        log(
+          `board-chat: an approval of ${at} was recorded; the gate is pending`,
+        );
         return { status: "recorded" };
       }
       log(`board-chat: ${at} resolved from chat on ${gate.boardId}`);
       await postReceipt(gate, {
         decision: parsed.optionId,
         decidedBy: principal.label,
-        chosen: option?.meaning === "approve" && chosen ? chosen : null,
+        chosen: chose,
+        // A held approval's release time, named in the receipt (charter 2026-11-09).
+        heldUntil: read?.status === "resolved" ? read.heldUntil : null,
       });
       return { status: "resolved" };
     }
@@ -312,6 +360,39 @@ export function createGateAnswers(deps: GateAnswersDeps): GateAnswers {
     const said = refusalFor(result.code, offer?.quorum ?? null);
     if (said.text !== null) await reply(said.text);
     return refused(said.reason);
+  }
+
+  /** The board's read of a gate after an approval, or null when it cannot be had. */
+  async function readBack(
+    boardId: string,
+    at: string,
+    parsed: ParsedGateDecision,
+  ): Promise<BoardGate | null> {
+    if (!deps.readGate) return null;
+    try {
+      return await deps.readGate(boardId, parsed.gateId);
+    } catch (error) {
+      log(
+        `board-chat: ${at} could not be read back after an approval (${describe(error)})`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Who a receipt names: the board's decider by their label, the person who answered when the
+   * board names nobody or names them. Never an id.
+   */
+  async function deciderLabel(
+    decidedBy: string | null,
+    answered: SenderPrincipal,
+  ): Promise<string | null> {
+    if (decidedBy === null || decidedBy === answered.id) return answered.label;
+    try {
+      return (await deps.labelFor?.(decidedBy)) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -511,10 +592,11 @@ function refusalFor(
 }
 
 /**
- * An error as a log may carry it: a plane or homeserver error's message (status and code only),
- * or else only the error's name, since a message may quote what it failed on.
+ * An error as a log may carry it: a plane, board or homeserver error's message (status and code
+ * only), or else only the error's name, since a message may quote what it failed on.
  */
 function describe(error: unknown): string {
-  if (error instanceof AccountsError) return error.message;
+  if (error instanceof AccountsError || error instanceof SuperpipelineError)
+    return error.message;
   return describeClientError(error);
 }

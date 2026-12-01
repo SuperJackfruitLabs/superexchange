@@ -33,6 +33,7 @@ import {
   type ElicitationPendingDelivery,
 } from "@superjackfruitlabs/treaty-matrix-events";
 import type { BoardRoom, QuestionOffer, Store } from "../store/index.ts";
+import { cardLink } from "./boards.ts";
 import type { RoomRefusal, RoomSender } from "./room-sender.ts";
 import { describe, type BoardRooms } from "./rooms.ts";
 
@@ -74,6 +75,20 @@ function readableExpiry(iso: string | null): string | null {
   return Number.isNaN(at) ? null : new Date(at).toISOString();
 }
 
+/**
+ * A question's one message: treaty's question.v2 carrying the v1 card, both linking to the card
+ * when there is a link. Expects a `boundedQuestion`.
+ */
+export function questionContent(
+  d: ElicitationPendingDelivery,
+  link: string | undefined,
+): Record<string, unknown> {
+  return {
+    ...questionV2Content(d, link),
+    [ELICITATION_REQUEST_CONTENT_KEY]: elicitationRequestCard(d, link),
+  };
+}
+
 export type QuestionPostOutcome =
   | { status: "posted"; roomId: string; eventId: string }
   | { status: "already" }
@@ -110,6 +125,8 @@ export interface QuestionPostDeps {
   ): RoomRefusal | null;
   /** Log a question's hold once. */
   held(elicitationId: string, boardId: string): void;
+  /** The board web app's URL; null or absent, the question links nowhere (`cardLink`). */
+  boardUrl?: string | null;
   log: (line: string) => void;
 }
 
@@ -189,10 +206,7 @@ export async function postQuestion(
       roomId,
       "m.room.message",
       questionTxnId(elicitationId, "prose"),
-      {
-        ...questionV2Content(d),
-        [ELICITATION_REQUEST_CONTENT_KEY]: elicitationRequestCard(d),
-      },
+      questionContent(d, cardLink(deps.boardUrl, d.boardId, d.cardId)),
     );
     store.recordQuestionPosted(elicitationId, eventId);
     log(`board-chat: ${at} posted on ${board.boardId}`);

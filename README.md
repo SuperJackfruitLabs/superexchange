@@ -90,6 +90,7 @@ curl http://127.0.0.1:8080/healthz
 | `ORG_PLANE_URL`                         | Where the organization plane (Accounts) answers                                                                                                                             |
 | `ORG_PLANE_SERVICE_CREDENTIAL`          | This service's credential there, `svc_<20 hex>:<secret>`                                                                                                                    |
 | `SUPERPIPELINE_URL`                     | SuperPipeline's API, where gates are resolved and read; also the assertion and service-token audience                                                                       |
+| `SUPERPIPELINE_BOARD_URL`               | Optional: the board web app's origin. A card posted in a room then links to `<url>/b/<board>/c/<card>`; unset, cards carry no link                                          |
 | `SUPEREXCHANGE_SWEEP_SECONDS`           | How often the gate, question, follow-up and waiting-card sweeps ask each enabled board, and unposted notices are tried again: whole seconds from 15 to 86400; 60 when unset |
 | `LIVEKIT_URL`                           | superdial: LiveKit's public `ws(s)://` URL, given to callers                                                                                                                |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | superdial: the LiveKit API key tokens are signed with and webhooks are checked against                                                                                      |
