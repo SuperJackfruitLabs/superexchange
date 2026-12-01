@@ -32,6 +32,7 @@
  * the held token, so the next read asks the plane for a new one.
  */
 import { assertionFailureCode, type ServiceTokens } from "./accounts.ts";
+import { within } from "./within.ts";
 
 export interface ResolveInput {
   boardId: string;
@@ -298,24 +299,6 @@ async function postAsPerson(
     ok: false,
     code: errorCode(answered.json) ?? `HTTP_${answered.status}`,
   };
-}
-
-/**
- * Run a request with a signal that aborts after `ms`, on a timer of our own, not
- * `AbortSignal.timeout`: Bun's fires late, or not at all, when nothing else holds the event loop
- * (as `calls/hub.ts` found). The body is read inside the budget too.
- */
-async function within<T>(
-  ms: number,
-  work: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  try {
-    return await work(controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** `{ error: { code } }`'s code, or null. */

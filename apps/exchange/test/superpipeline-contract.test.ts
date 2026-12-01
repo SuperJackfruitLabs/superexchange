@@ -545,7 +545,7 @@ describe("decisions.v1: bodies the client refuses", () => {
  * how long the caller waited, are recorded.
  */
 function silent() {
-  const seen = { signals: 0, abortedAfterMs: -1 };
+  const seen = { signals: 0, abortedAfterMs: -1, reason: "" };
   const started = Date.now();
   const fetch = checkedFetch(decisions, async (_input, init) => {
     const signal = init?.signal;
@@ -553,6 +553,9 @@ function silent() {
     return new Promise<Response>((_resolve, reject) => {
       signal?.addEventListener("abort", () => {
         seen.abortedAfterMs = Date.now() - started;
+        // An AbortController's own abort, not `AbortSignal.timeout`'s TimeoutError.
+        const reason: unknown = signal.reason;
+        seen.reason = reason instanceof Error ? reason.name : String(reason);
         reject(new DOMException("aborted", "AbortError"));
       });
     });
@@ -575,6 +578,7 @@ describe("a board that never answers is given up on at the client's own budget",
     expect(error).toMatchObject({ code: "unreachable" });
     expect(b.seen.signals).toBe(1);
     expect(b.seen.abortedAfterMs).toBeGreaterThanOrEqual(50);
+    expect(b.seen.reason).toBe("AbortError");
     expect(waited).toBeLessThan(1_000);
   });
 
@@ -598,6 +602,7 @@ describe("a board that never answers is given up on at the client's own budget",
     const waited = Date.now() - b.started;
     expect(result).toEqual({ ok: false, code: "UNREACHABLE" });
     expect(b.seen.abortedAfterMs).toBeGreaterThanOrEqual(50);
+    expect(b.seen.reason).toBe("AbortError");
     expect(waited).toBeLessThan(1_000);
   });
 });

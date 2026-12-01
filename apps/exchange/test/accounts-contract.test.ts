@@ -396,3 +396,69 @@ describe("plane.v1: bodies the client refuses", () => {
     expect(await client.workspaceAdmins()).toEqual([]);
   });
 });
+
+// ── a plane that never answers ──────────────────────────────────────────────
+
+/** A plane that answers nothing until the request is aborted; when it was aborted is recorded. */
+function silentPlane() {
+  const seen = {
+    signals: 0,
+    abortedAfterMs: [] as number[],
+    reasons: [] as string[],
+  };
+  const started = Date.now();
+  const fetch = checkedFetch(plane, async (_input, init) => {
+    const signal = init?.signal;
+    if (signal) seen.signals++;
+    return new Promise<Response>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => {
+        seen.abortedAfterMs.push(Date.now() - started);
+        // An AbortController's own abort, not `AbortSignal.timeout`'s TimeoutError.
+        const reason: unknown = signal.reason;
+        seen.reasons.push(
+          reason instanceof Error ? reason.name : String(reason),
+        );
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  });
+  return {
+    client: createAccounts({
+      url: PLANE_URL,
+      credential: CREDENTIAL,
+      fetch,
+      timeoutMs: 60,
+    }),
+    seen,
+    started,
+  };
+}
+
+describe("a plane that never answers is given up on at the client's own budget", () => {
+  const calls: Array<[string, (a: Accounts) => Promise<unknown>]> = [
+    ["who a Matrix sender is", (a) => a.principalForMatrixId(MXID)],
+    [
+      "an assertion for a person",
+      (a) =>
+        a.assert({
+          principalId: PRN,
+          senderMxid: MXID,
+          audience: "http://superpipeline.test",
+        }),
+    ],
+    ["a principal's label", (a) => a.principalLabel(PRN)],
+  ];
+  for (const [what, call] of calls) {
+    test(`${what}: aborted by a timer of its own, and unreachable`, async () => {
+      const p = silentPlane();
+      const error = await call(p.client).catch((e: unknown) => e);
+      const waited = Date.now() - p.started;
+      expect(error).toBeInstanceOf(AccountsError);
+      expect(error).toMatchObject({ code: "unreachable" });
+      expect(p.seen.signals).toBeGreaterThanOrEqual(1);
+      expect(p.seen.abortedAfterMs[0]).toBeGreaterThanOrEqual(50);
+      expect(p.seen.reasons[0]).toBe("AbortError");
+      expect(waited).toBeLessThan(1_000);
+    });
+  }
+});

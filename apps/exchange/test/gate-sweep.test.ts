@@ -509,6 +509,30 @@ describe("a gate decided elsewhere", () => {
     expect(s.hs.sent.length).toBe(2);
   });
 
+  test("cancelled names nobody, even when the board's read names a decider or carries a choice and a hold", async () => {
+    const s = setup();
+    s.posted();
+    s.sp.pending[BOARD] = [];
+    s.sp.pending[BOARD_B] = [];
+    s.sp.gates.gte_1 = resolved({
+      status: "cancelled",
+      decision: "approve",
+      decidedBy: ANA_PRN,
+      variants: [{ id: "short", label: "Short version", chosen: true }],
+      heldUntil: "2026-11-13T09:00:00.000Z",
+    });
+    expect((await s.sweep()).settled).toBe(1);
+    const card = s.hs.sent.find((e) => e.type === GATE_OUTCOME_TYPE)?.content;
+    expect(card?.decision).toBe(GATE_CANCELLED_DECISION);
+    expect(card?.decided_by).toBeNull();
+    expect(card).not.toHaveProperty("chosen_variant");
+    expect(card).not.toHaveProperty("held_until");
+    expect(s.hs.sent[0]?.content.body).toStartWith("Cancelled — ");
+    expect(
+      s.plane.calls.some((c) => c.path.startsWith("/api/principals")),
+    ).toBe(false);
+  });
+
   test("cancelled before it was posted: it is never posted", async () => {
     const s = setup();
     s.store.recordMembership(ROOM, ANA, "leave");

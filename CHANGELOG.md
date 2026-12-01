@@ -18,9 +18,10 @@ and puts the release before it back when the checks fail.
   gate gets its receipt at once, with the board's decision, decider, choice and hold; before, it
   waited for the next sweep. One pulled back before the read is changes requested. A gate the
   board still reads as pending is recorded and nothing is said. The read gives up after 4 s.
-- SuperPipeline requests give up on a timer of their own instead of `AbortSignal.timeout`, which
-  on Bun 1.2.8 fired late or not at all, so a board that never answered could hold board chat's
-  queue.
+- SuperPipeline and Accounts requests give up on a timer of their own instead of
+  `AbortSignal.timeout`, which on Bun 1.2.8 fired late or not at all. A board or a plane that
+  never answered could hold board chat's queue, which asks the plane who a sender is, for their
+  assertion and for a decider's label, and asks the board to resolve and read back a gate.
 
 ## v0.0.8 — 2026-11-29
 

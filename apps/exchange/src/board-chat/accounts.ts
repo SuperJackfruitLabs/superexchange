@@ -26,6 +26,7 @@
  * error can quote its request.
  */
 import type { ServiceCredential } from "../config.ts";
+import { within } from "./within.ts";
 
 export class AccountsError extends Error {
   constructor(
@@ -129,31 +130,37 @@ export function createAccounts(deps: AccountsDeps): Accounts {
     path: string,
     body?: unknown,
   ): Promise<{ status: number; json: unknown }> {
-    let response: Response;
-    let text: string;
+    let answered: { status: number; text: string };
     try {
-      response = await doFetch(`${base}${path}`, {
-        method,
-        headers: {
-          authorization,
-          accept: "application/json",
-          ...(body !== undefined ? { "content-type": "application/json" } : {}),
-        },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(timeoutMs),
+      // Answers are carried one at a time in board chat's queue, which asks the plane who a sender
+      // is, for their assertion and for a decider's label: a plane that never answers must not
+      // hold it.
+      answered = await within(timeoutMs, async (signal) => {
+        const response = await doFetch(`${base}${path}`, {
+          method,
+          headers: {
+            authorization,
+            accept: "application/json",
+            ...(body !== undefined
+              ? { "content-type": "application/json" }
+              : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          signal,
+        });
+        return { status: response.status, text: await response.text() };
       });
-      text = await response.text();
     } catch {
       // Not chained: the cause can quote the request, and the request carries the credential.
       throw new AccountsError(0, "unreachable");
     }
     let json: unknown = null;
     try {
-      json = text ? JSON.parse(text) : null;
+      json = answered.text ? JSON.parse(answered.text) : null;
     } catch {
       json = null;
     }
-    return { status: response.status, json };
+    return { status: answered.status, json };
   }
 
   /** The body of a 2xx answer; null for a 404 when that is allowed; otherwise an AccountsError. */
