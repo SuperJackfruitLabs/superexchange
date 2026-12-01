@@ -6,15 +6,21 @@ and puts the release before it back when the checks fail.
 ## Unreleased
 
 - Cards link to the board. With the new optional setting `SUPERPIPELINE_BOARD_URL` (the board web
-  app's origin, the AgentPod hub's setting of the same name), every gate, question, follow-up,
-  waiting card, overdue checks card and escalation posted in a room, and every card moved below for
-  an admin who joined, carries `deep_link` to `<url>/b/<board>/c/<card>`, in the hub's shape.
-  Unset, nothing links, as before. A broker approval request belongs to no card and never links.
-- An approval answered in chat is read back from the board before its receipt, as the hub does.
-  An approval held until its release time says when it goes ahead, and the receipt carries
-  `held_until`. The approval that completes a quorum gate gets its receipt at once, with the
-  board's decision, decider, choice and hold; before, it waited for the next sweep. A gate the
-  board still reads as pending is recorded and nothing is said.
+  app's base URL, the AgentPod hub's setting of the same name; https only, a path allowed, no user,
+  password, query or fragment), every gate, question, follow-up, waiting card, overdue checks card
+  and escalation posted in a room, and every card moved below for an admin who joined, carries
+  `deep_link` to `<url>/b/<board>/c/<card>`, in the hub's shape. The link is shown to everyone in
+  the room. Unset, nothing links, as before. A broker approval request belongs to no card and
+  never links.
+- An approval answered in chat is read back from the board before its receipt, as the hub does,
+  and said the way the sweep says it (one mapping). An approval held until its release time says
+  when it goes ahead, and the receipt carries `held_until`. The approval that completes a quorum
+  gate gets its receipt at once, with the board's decision, decider, choice and hold; before, it
+  waited for the next sweep. One pulled back before the read is changes requested. A gate the
+  board still reads as pending is recorded and nothing is said. The read gives up after 4 s.
+- SuperPipeline requests give up on a timer of their own instead of `AbortSignal.timeout`, which
+  on Bun 1.2.8 fired late or not at all, so a board that never answered could hold board chat's
+  queue.
 
 ## v0.0.8 — 2026-11-29
 

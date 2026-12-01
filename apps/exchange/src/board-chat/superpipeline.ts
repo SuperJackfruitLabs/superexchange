@@ -266,34 +266,56 @@ async function postAsPerson(
   }
 
   const base = deps.baseUrl.replace(/\/+$/, "");
-  let response: Response;
+  let answered: { ok: boolean; status: number; json: unknown };
   try {
-    response = await (deps.fetch ?? fetch)(`${base}${path}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(body),
-      // Answers are carried one at a time: a board that never answers must not stall the rest.
-      signal: AbortSignal.timeout(deps.timeoutMs ?? 10_000),
+    // Answers are carried one at a time: a board that never answers must not stall the rest.
+    answered = await within(deps.timeoutMs ?? 10_000, async (signal) => {
+      const response = await (deps.fetch ?? fetch)(`${base}${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (response.ok) return { ok: true, status: response.status, json: null };
+      return {
+        ok: false,
+        status: response.status,
+        json: await response.json().catch(() => null),
+      };
     });
   } catch {
     // The network, not a refusal: a refusal is final and this is not.
     return { ok: false, code: "UNREACHABLE" };
   }
-  if (response.ok) return { ok: true };
+  if (answered.ok) return { ok: true };
 
   // The code is what matters: the board answers 403 for SEPARATION_OF_DUTIES and 409 for
   // GATE_NOT_PENDING, different situations with the same shape.
-  let code = `HTTP_${response.status}`;
+  return {
+    ok: false,
+    code: errorCode(answered.json) ?? `HTTP_${answered.status}`,
+  };
+}
+
+/**
+ * Run a request with a signal that aborts after `ms`, on a timer of our own, not
+ * `AbortSignal.timeout`: Bun's fires late, or not at all, when nothing else holds the event loop
+ * (as `calls/hub.ts` found). The body is read inside the budget too.
+ */
+async function within<T>(
+  ms: number,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
   try {
-    const found = errorCode(await response.json());
-    if (found) code = found;
-  } catch {
-    // Keep the status-derived code.
+    return await work(controller.signal);
+  } finally {
+    clearTimeout(timer);
   }
-  return { ok: false, code };
 }
 
 /** `{ error: { code } }`'s code, or null. */
@@ -380,28 +402,33 @@ export function createSuperpipelineReads(deps: ReadsDeps): SuperpipelineReads {
 
   async function read(path: string): Promise<unknown> {
     const token = await deps.tokens.get();
-    let response: Response;
-    let json: unknown;
+    let answered: { ok: boolean; status: number; json: unknown };
     try {
-      response = await doFetch(`${base}${path}`, {
-        method: "GET",
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: "application/json",
-        },
-        // Boards are swept one at a time: one that never answers must not stall the rest.
-        signal: AbortSignal.timeout(deps.timeoutMs ?? 10_000),
+      // Boards are swept one at a time: one that never answers must not stall the rest.
+      answered = await within(deps.timeoutMs ?? 10_000, async (signal) => {
+        const response = await doFetch(`${base}${path}`, {
+          method: "GET",
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: "application/json",
+          },
+          signal,
+        });
+        return {
+          ok: response.ok,
+          status: response.status,
+          json: await response.json().catch(() => null),
+        };
       });
-      json = await response.json().catch(() => null);
     } catch {
       // Not chained: a fetch error can quote its request, and the request carries the token.
       throw new SuperpipelineError(0, "unreachable");
     }
-    if (response.ok) return json;
-    if (response.status === 401) deps.tokens.invalidate();
+    if (answered.ok) return answered.json;
+    if (answered.status === 401) deps.tokens.invalidate();
     throw new SuperpipelineError(
-      response.status,
-      errorCode(json) ?? `HTTP_${response.status}`,
+      answered.status,
+      errorCode(answered.json) ?? `HTTP_${answered.status}`,
     );
   }
 

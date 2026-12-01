@@ -11,11 +11,13 @@ import {
   ALREADY_DECIDED_TEXT,
   IDENTITY_UNAVAILABLE_TEXT,
   LINK_HINT_TEXT,
+  READ_BACK_MS,
   createAccounts,
   createBoardChat,
   createBoardRooms,
   createGateAnswers,
   createRoomSender,
+  decidedOnBoard,
   gateOffer,
   resolveGateAtSuperpipeline,
 } from "../src/board-chat/index.ts";
@@ -222,7 +224,7 @@ const GATE = gateBody({ gateId: "gte_1" }) as unknown as GatePendingDelivery;
  * What the board's read of a gate answers after an approval was taken (`readGate`): a gate, an
  * error (the read failed), or absent (the dependency is not given).
  */
-type GateRead = BoardGate | Error | "absent";
+type GateRead = BoardGate | Error | "absent" | "never";
 
 /** The board's read of a gate: resolved by Ana with `decision`, unless `over` says otherwise. */
 function boardGate(over: Partial<BoardGate> = {}): BoardGate {
@@ -237,7 +239,15 @@ function boardGate(over: Partial<BoardGate> = {}): BoardGate {
   };
 }
 
-function setup(o: { now?: () => Date; read?: GateRead } = {}) {
+function setup(
+  o: {
+    now?: () => Date;
+    read?: GateRead;
+    /** How a receipt names a principal other than the person who answered. */
+    labelFor?: (principalId: string) => Promise<string | null>;
+    readBackMs?: number;
+  } = {},
+) {
   const t = tempStore();
   cleanups.push(t.cleanup);
   const hs = fakeHomeserver();
@@ -286,11 +296,15 @@ function setup(o: { now?: () => Date; read?: GateRead } = {}) {
             const next = read.next;
             if (next instanceof Error) throw next;
             if (next === "absent") throw new Error("no read");
+            // A board that never answers.
+            if (next === "never") return new Promise<BoardGate>(() => {});
             return next;
           },
-          labelFor: (principalId: string) =>
-            accounts.principalLabel(principalId),
+          labelFor:
+            o.labelFor ??
+            ((principalId: string) => accounts.principalLabel(principalId)),
         }),
+    ...(o.readBackMs === undefined ? {} : { readBackMs: o.readBackMs }),
     log,
     now: o.now ?? (() => new Date("2026-11-12T12:00:00.000Z")),
   });
@@ -1153,6 +1167,188 @@ describe("after the board takes an approval, its read of the gate says what the 
     await t.deliver(answer());
     expect(t.replies()).toEqual(["Approved by Ana — the board has it."]);
     expect(JSON.stringify(s.said())).not.toContain(BEN_PRN);
+  });
+
+  test("a quorum gate the board reads as resolved with no decision: recorded, nothing said, the claim given back", async () => {
+    const s = setup({ read: boardGate({ decision: null }) });
+    s.posted("gte_1", QUORUM_OFFER());
+    expect(await s.chat.answer(answer())).toEqual({ status: "recorded" });
+    expect(s.said()).toEqual([]);
+    expect(s.store.gateEvent("gte_1")?.outcomeClaimedAt).toBeNull();
+  });
+
+  test("a quorum gate the board reads as pending or cancelled is recorded, whatever decision the read carries", async () => {
+    for (const status of ["pending", "cancelled"]) {
+      const s = setup({ read: boardGate({ status, decision: "approve" }) });
+      s.posted("gte_1", QUORUM_OFFER());
+      expect(await s.chat.answer(answer())).toEqual({ status: "recorded" });
+      expect(s.said()).toEqual([]);
+      expect(s.store.gateEvent("gte_1")?.outcomeClaimedAt).toBeNull();
+      expect(s.lines).toContain(
+        `board-chat: an approval of quorum gate "gte_1" was recorded; the gate is not resolved (${status})`,
+      );
+    }
+  });
+
+  test("a decider who cannot be named is left out of the sentence, and no id reaches the room", async () => {
+    const BEN_PRN = "prn_a11ce0000000000000b0";
+    for (const labelFor of [
+      async () => null,
+      async () => {
+        throw new Error("the plane is down");
+      },
+    ]) {
+      const s = setup({ read: boardGate({ decidedBy: BEN_PRN }), labelFor });
+      s.posted("gte_1", QUORUM_OFFER());
+      await s.deliver(answer());
+      expect(s.replies()).toEqual(["Approved — the board has it."]);
+      expect(s.said()[1]?.content.decided_by).toBeNull();
+      expect(JSON.stringify(s.said())).not.toContain("prn_");
+    }
+  });
+
+  test("a gate the board reads as cancelled after it took the approval: the answer's receipt, with no hold", async () => {
+    const s = setup({
+      read: boardGate({ status: "cancelled", decision: null, heldUntil: HELD }),
+    });
+    s.posted();
+    expect(await s.chat.answer(answer())).toEqual({ status: "resolved" });
+    expect(s.said().map((e) => e.content)).toEqual(
+      receipt({ decision: "approve", decidedBy: "Ana", chosen: null }),
+    );
+    expect(s.said()[1]?.content).not.toHaveProperty("held_until");
+  });
+
+  test("an approval pulled back between the board taking it and the read: changes requested, by who pulled it back, no hold", async () => {
+    const BEN_PRN = "prn_a11ce0000000000000b0";
+    for (const offer of [gateOffer(GATE), QUORUM_OFFER()]) {
+      const s = setup({
+        read: boardGate({
+          heldUntil: HELD,
+          pulledBackBy: BEN_PRN,
+          chosen: { id: "short", label: "Short version" },
+        }),
+      });
+      s.plane.principals[BEN_PRN] = {
+        id: BEN_PRN,
+        kind: "human",
+        handle: "ben",
+        displayName: "Ben",
+      };
+      s.posted("gte_1", offer);
+      expect(await s.chat.answer(answer())).toEqual({ status: "resolved" });
+      expect(s.said().map((e) => e.content)).toEqual(
+        receipt({
+          decision: "request_changes",
+          decidedBy: "Ben",
+          chosen: null,
+          heldUntil: null,
+        }),
+      );
+      expect(s.replies()).toEqual([
+        "Changes requested by Ben — the board has it.",
+      ]);
+    }
+  });
+
+  test("the sweep and the answer path say a board's read alike: one mapping", async () => {
+    const reads = [
+      boardGate({ heldUntil: HELD }),
+      boardGate({ decision: "approve_manual", heldUntil: HELD }),
+      boardGate({ pulledBackBy: ANA_PRN, heldUntil: HELD }),
+      boardGate({ chosen: { id: "short", label: "Short version" } }),
+    ];
+    for (const r of reads) {
+      const swept = await decidedOnBoard(r, async () => "Ana");
+      const s = setup({ read: r });
+      s.posted("gte_1", QUORUM_OFFER());
+      await s.deliver(answer());
+      if (swept === null) throw new Error("the sweep says nothing of it");
+      expect(s.said().map((e) => e.content)).toEqual(receipt(swept));
+    }
+  });
+
+  test("a board that never answers the read is given up on at the budget: a single approval's receipt as before, a quorum left to the sweep", async () => {
+    const s = setup({ read: "never", readBackMs: 50 });
+    s.posted();
+    const started = Date.now();
+    expect(await s.chat.answer(answer())).toEqual({ status: "resolved" });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(s.replies()).toEqual(["Approved by Ana — the board has it."]);
+    expect(
+      s.lines.some((l) => l.includes("could not be read back within")),
+    ).toBe(true);
+
+    const q = setup({ read: "never", readBackMs: 50 });
+    q.posted("gte_1", QUORUM_OFFER());
+    expect(await q.chat.answer(answer())).toEqual({ status: "recorded" });
+    expect(q.said()).toEqual([]);
+    expect(q.store.gateEvent("gte_1")?.outcomeClaimedAt).toBeNull();
+  });
+
+  test("the person who answered is named by the label already read, without asking the plane", async () => {
+    const asked: string[] = [];
+    const s = setup({
+      read: boardGate({ decidedBy: ANA_PRN }),
+      labelFor: async (id) => {
+        asked.push(id);
+        return null;
+      },
+    });
+    s.posted("gte_1", QUORUM_OFFER());
+    await s.deliver(answer());
+    expect(s.replies()).toEqual(["Approved by Ana — the board has it."]);
+    expect(asked).toEqual([]);
+  });
+
+  test("a choice the board's read does not name is the one the answer chose", async () => {
+    const offer: GateOffer = {
+      options: [
+        {
+          id: "approve",
+          label: "Approve",
+          meaning: "approve",
+          needs_comment: false,
+        },
+        {
+          id: "reject",
+          label: "Reject",
+          meaning: "reject",
+          needs_comment: false,
+        },
+      ],
+      subjectId: null,
+      subjectDigest: null,
+      subjectPreviewComplete: null,
+      variants: [
+        {
+          id: "short",
+          label: "Short version",
+          subject_id: "aps_s",
+          digest: "sha256:s",
+          preview_complete: true,
+          expires_at: null,
+        },
+      ],
+      quorum: { required: 2, from: "deciders", approvals: [] },
+    };
+    const s = setup({ read: boardGate({ chosen: null }) });
+    s.posted("gte_1", offer);
+    await s.deliver(
+      answer({ version: 2, subject: { id: "aps_s", digest: "sha256:s" } }),
+    );
+    expect(s.replies()).toEqual([
+      'Approved "Short version" by Ana — the board has it.',
+    ]);
+    expect(s.said()[1]?.content.chosen_variant).toEqual({
+      id: "short",
+      label: "Short version",
+    });
+  });
+
+  test("the read-back budget is a few seconds", () => {
+    expect(READ_BACK_MS).toBeGreaterThanOrEqual(3_000);
+    expect(READ_BACK_MS).toBeLessThanOrEqual(5_000);
   });
 
   test("a quorum gate whose read fails is left to the sweep: recorded, nothing said, the claim given back", async () => {

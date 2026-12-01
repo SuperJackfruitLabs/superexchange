@@ -537,3 +537,67 @@ describe("decisions.v1: bodies the client refuses", () => {
     expect(offered).toBeNull();
   });
 });
+
+// ── a board that never answers ──────────────────────────────────────────────
+
+/**
+ * A board that answers nothing until the request is aborted; when the signal was aborted, and
+ * how long the caller waited, are recorded.
+ */
+function silent() {
+  const seen = { signals: 0, abortedAfterMs: -1 };
+  const started = Date.now();
+  const fetch = checkedFetch(decisions, async (_input, init) => {
+    const signal = init?.signal;
+    if (signal) seen.signals++;
+    return new Promise<Response>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => {
+        seen.abortedAfterMs = Date.now() - started;
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  });
+  return { fetch, seen, started };
+}
+
+describe("a board that never answers is given up on at the client's own budget", () => {
+  test("a read is aborted at its budget, by a timer of its own, and is unreachable", async () => {
+    const b = silent();
+    const r = createSuperpipelineReads({
+      baseUrl: SP_URL,
+      tokens: { get: async () => "service-token", invalidate: () => {} },
+      fetch: b.fetch,
+      timeoutMs: 60,
+    });
+    const error = await r.gate(BOARD, GATE).catch((e: unknown) => e);
+    const waited = Date.now() - b.started;
+    expect(error).toBeInstanceOf(SuperpipelineError);
+    expect(error).toMatchObject({ code: "unreachable" });
+    expect(b.seen.signals).toBe(1);
+    expect(b.seen.abortedAfterMs).toBeGreaterThanOrEqual(50);
+    expect(waited).toBeLessThan(1_000);
+  });
+
+  test("a person's write is aborted at its budget, and is UNREACHABLE", async () => {
+    const b = silent();
+    const result = await resolveGateAtSuperpipeline(
+      {
+        boardId: BOARD,
+        gateId: GATE,
+        decision: "approve",
+        comment: null,
+        ...WHO,
+      },
+      {
+        baseUrl: SP_URL,
+        mint: async () => "assertion",
+        fetch: b.fetch,
+        timeoutMs: 60,
+      },
+    );
+    const waited = Date.now() - b.started;
+    expect(result).toEqual({ ok: false, code: "UNREACHABLE" });
+    expect(b.seen.abortedAfterMs).toBeGreaterThanOrEqual(50);
+    expect(waited).toBeLessThan(1_000);
+  });
+});

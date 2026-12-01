@@ -55,22 +55,46 @@ describe("loadConfig", () => {
     });
   });
 
-  test("the board web app's URL is optional, an http(s) URL when set, and links nothing when unset", () => {
+  test("the board web app's base URL is optional, https, may have a path, and links nothing when unset", () => {
     expect(
       loadConfig({
         ...FULL,
         SUPERPIPELINE_BOARD_URL: " https://app.pipeline.example ",
       }).boardUrl,
     ).toBe("https://app.pipeline.example");
+    expect(
+      loadConfig({
+        ...FULL,
+        SUPERPIPELINE_BOARD_URL: "https://pipeline.example/app/",
+      }).boardUrl,
+    ).toBe("https://pipeline.example/app/");
     expect(loadConfig({ ...FULL, SUPERPIPELINE_BOARD_URL: "" }).boardUrl).toBe(
       null,
     );
     expect(
       loadConfig({ ...FULL, SUPERPIPELINE_BOARD_URL: "  " }).boardUrl,
     ).toBe(null);
-    for (const bad of ["app.pipeline.example", "ftp://app.pipeline.example"]) {
+  });
+
+  test("the board's base URL is refused unless it is a plain https URL: it is shown to everyone in the room", () => {
+    for (const bad of [
+      "app.pipeline.example",
+      "ftp://app.pipeline.example",
+      "http://app.pipeline.example",
+      "javascript:alert(1)",
+      "https://",
+      "https://user@app.pipeline.example",
+      "https://user:pass@app.pipeline.example",
+      "https://:pass@app.pipeline.example",
+      "https://app.pipeline.example/?x=1",
+      "https://app.pipeline.example/?",
+      "https://app.pipeline.example/#top",
+      "https://app.pipeline.example/#",
+      "https://app.pipeline.example/a b",
+      "https://app.pipeline.example/<x>",
+    ]) {
       expect(problems({ ...FULL, SUPERPIPELINE_BOARD_URL: bad })).toEqual([
-        "SUPERPIPELINE_BOARD_URL is not an http(s) URL",
+        "SUPERPIPELINE_BOARD_URL is not an https URL without a user, password, query or fragment",
       ]);
     }
   });

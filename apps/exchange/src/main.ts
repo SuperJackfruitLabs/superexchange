@@ -17,6 +17,7 @@ import {
   createSpeakerCrypto,
 } from "./appservice/index.ts";
 import {
+  READ_BACK_MS,
   answerAttentionAtSuperpipeline,
   answerFollowupAtSuperpipeline,
   answerQuestionAtSuperpipeline,
@@ -108,6 +109,11 @@ const reads = createSuperpipelineReads({
   baseUrl: config.superpipelineUrl,
   tokens: serviceTokens,
 });
+const readBack = createSuperpipelineReads({
+  baseUrl: config.superpipelineUrl,
+  tokens: serviceTokens,
+  timeoutMs: READ_BACK_MS,
+});
 const answers = createGateAnswers({
   store,
   client: sender,
@@ -119,8 +125,9 @@ const answers = createGateAnswers({
       // Named for the board that verifies it: SuperPipeline checks `aud` against its own URL.
       mint,
     }),
-  // An approval taken is read back: a quorum's completing approval and a held one say so.
-  readGate: (boardId, gateId) => reads.gate(boardId, gateId),
+  // An approval taken is read back: a quorum's completing approval and a held one say so. The
+  // read runs in board chat's one queue, so its request gives up at the answer's own budget.
+  readGate: (boardId, gateId) => readBack.gate(boardId, gateId),
   labelFor: (principalId) => accounts.principalLabel(principalId),
   log,
 });
