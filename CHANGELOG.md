@@ -5,6 +5,8 @@ and puts the release before it back when the checks fail.
 
 ## Unreleased
 
+## v0.0.9 — 2026-12-01
+
 - Cards link to the board. With the new optional setting `SUPERPIPELINE_BOARD_URL` (the board web
   app's base URL, the AgentPod hub's setting of the same name; https only, a path allowed, no user,
   password, query or fragment), every gate, question, follow-up, waiting card, overdue checks card
