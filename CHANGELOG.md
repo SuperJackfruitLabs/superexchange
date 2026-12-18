@@ -5,6 +5,12 @@ and puts the release before it back when the checks fail.
 
 ## Unreleased
 
+- Board chat carries access requests. An agent's request for access, hosted on the board as an
+  approval request with an `access-request/v1` subject, is posted in the room with **Grant access**
+  and **Deny**, and a workspace owner's answer is carried back. As for every approval request, an
+  agent's answer is refused without a word and an incomplete preview offers no approving option.
+  Treaty 0.0.31.
+
 ## v0.0.9 — 2026-12-01
 
 - Cards link to the board. With the new optional setting `SUPERPIPELINE_BOARD_URL` (the board web

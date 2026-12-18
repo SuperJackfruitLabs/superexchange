@@ -7,7 +7,8 @@ A board question is one of two things waiting on your answer:
 
 - **an agent's question**: an agent blocked until somebody answers it;
 - **an approval request**: a SuperToolkit approval waiting on a person, carrying the exact
-  operation and every argument in full.
+  operation and every argument in full, or an agent's request for access to a resource, carrying
+  who asks, what for and for how long.
 
 Both arrive as `elicitation.pending` (CloudEvents type
 `com.superjackfruit.superpipeline.elicitation.pending.v1`).
@@ -24,6 +25,10 @@ the [question.v2](https://treaty.superjackfruit.com/matrix/cards/superpipeline-q
 **An approval request is kept only for this service's own workspace.** Because it carries every
 argument in full, one is kept only when the board's `orgId` is the workspace of SuperExchange's own
 token (its `org` claim). Any other is ignored, by the relay route and the sweep alike.
+
+An access request is posted the same way, headed "An access request is waiting on a workspace
+owner or admin." It offers **Grant access** and **Deny**; only a workspace owner or admin may grant
+it. Like any approval request, it is never granted from an incomplete preview or after it expires.
 
 ## Two ways to answer
 

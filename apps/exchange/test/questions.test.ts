@@ -158,6 +158,46 @@ function approvalRequest(over: Partial<ElicitationPendingDelivery> = {}) {
   });
 }
 
+/** An agent's access request, hosted on the board by Accounts as an approval request. */
+function accessRequest(
+  over: Partial<ElicitationPendingDelivery> = {},
+  previewComplete = true,
+) {
+  return approvalRequest({
+    elicitationId: "apr_0123456789abcdef",
+    approvalRequestId: "apr_0123456789abcdef",
+    question: "Grant coder-7 propose, read on forge:acme/web for 24h?",
+    options: [
+      {
+        id: "allow_once",
+        label: "Grant access",
+        meaning: "approve",
+        scope: "once",
+        requires: "workspace-admin",
+      },
+      { id: "deny", label: "Deny", meaning: "reject", scope: "once" },
+    ],
+    approvalSubject: {
+      id: "acr_0123456789abcdef",
+      digest: `sha256:${"68".repeat(32)}`,
+      schema: "access-request/v1",
+      revision: 1,
+      expiresAt: FUTURE,
+      preview: [
+        {
+          type: "field",
+          label: "Agent",
+          value: "coder-7 (prn_00000000000000000001)",
+        },
+        { type: "field", label: "Resource", value: "acme/web" },
+        { type: "field", label: "Access", value: "propose, read" },
+      ],
+      previewComplete,
+    },
+    ...over,
+  });
+}
+
 /** A homeserver for sends, joined_members and invites; a repeated transaction id is the first event. */
 function fakeHomeserver() {
   const sent: Array<{
@@ -1114,6 +1154,92 @@ describe("an approval request", () => {
     expect(s.said()).toEqual([APPROVAL_UNBOUND_TEXT, APPROVAL_UNBOUND_TEXT]);
     await s.deliver(typed("deny", { eventId: "$t2" }));
     expect(s.board.answers[0]?.body).toEqual({ option: "deny" });
+  });
+});
+
+describe("an access request", () => {
+  const ID = "apr_0123456789abcdef";
+  const bound = {
+    id: "acr_0123456789abcdef",
+    digest: `sha256:${"68".repeat(32)}`,
+  };
+
+  test("is posted as an approval request offering Grant access and Deny", async () => {
+    const s = setup();
+    await s.ask(accessRequest());
+    const [msg] = s.hs.sent;
+    expect(msg?.content.body).toContain(
+      "An access request is waiting on a workspace owner or admin.",
+    );
+    const offer = s.store.questionEvent(ID)?.offer;
+    expect(offer?.approvalRequest).toBe(true);
+    expect(offer?.options.map((o) => [o.id, o.label])).toEqual([
+      ["allow_once", "Grant access"],
+      ["deny", "Deny"],
+    ]);
+    expect(offer?.subject?.id).toBe(bound.id);
+  });
+
+  test("an owner's allow_once is carried to SuperPipeline, bound to the request", async () => {
+    const s = setup();
+    const ev = await s.ask(accessRequest());
+    await s.deliver(
+      v2Answer(ev, {
+        elicitation_id: ID,
+        option_id: "allow_once",
+        subject: bound,
+      }),
+    );
+    expect(s.board.answers[0]?.path).toBe(
+      `/v1/boards/${BOARD}/elicitations/${ID}/answer`,
+    );
+    expect(s.board.answers[0]?.body).toEqual({
+      option: "allow_once",
+      subject: bound,
+    });
+  });
+
+  test("an agent principal's answer is refused without a word", async () => {
+    const s = setup();
+    const ev = await s.ask(accessRequest());
+    await s.deliver(
+      v2Answer(
+        ev,
+        { elicitation_id: ID, option_id: "allow_once", subject: bound },
+        { sender: AGENT },
+      ),
+      typed("1", { sender: AGENT, eventId: "$t2" }),
+    );
+    expect(s.board.answers).toHaveLength(0);
+    expect(s.said()).toEqual([]);
+  });
+
+  test("on an incomplete preview no approval is accepted, and a decline goes on", async () => {
+    const s = setup();
+    const q = accessRequest({}, false);
+    const ev = await s.ask(q);
+    expect(s.store.questionEvent(ID)?.offer.subject?.previewComplete).toBe(
+      false,
+    );
+    await s.deliver(
+      v2Answer(ev, {
+        elicitation_id: ID,
+        option_id: "allow_once",
+        subject: bound,
+      }),
+    );
+    expect(s.board.answers).toHaveLength(0);
+    await s.deliver(
+      v2Answer(
+        ev,
+        { elicitation_id: ID, option_id: "deny", subject: bound },
+        { eventId: "$answer2" },
+      ),
+    );
+    expect(s.board.answers[0]?.body).toEqual({
+      option: "deny",
+      subject: bound,
+    });
   });
 });
 
