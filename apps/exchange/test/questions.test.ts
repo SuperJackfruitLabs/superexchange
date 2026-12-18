@@ -1157,6 +1157,22 @@ describe("an approval request", () => {
   });
 });
 
+describe("a subject with an incomplete preview", () => {
+  test("a broker approval request posts without its approving option, and keeps deny", async () => {
+    const s = setup();
+    const q = approvalRequest();
+    if (!q.approvalSubject) throw new Error("no subject");
+    await s.ask({
+      ...q,
+      approvalSubject: { ...q.approvalSubject, previewComplete: false },
+    });
+    const offer = s.store.questionEvent("apr_5d2e9c41")?.offer;
+    expect(offer?.options.map((o) => o.id)).toEqual(["deny"]);
+    expect(offer?.optionsV2.map((o) => o.id)).toEqual(["deny"]);
+    expect(JSON.stringify(s.hs.sent[0]?.content)).not.toContain("allow_once");
+  });
+});
+
 describe("an access request", () => {
   const ID = "apr_0123456789abcdef";
   const bound = {
@@ -1218,9 +1234,11 @@ describe("an access request", () => {
     const s = setup();
     const q = accessRequest({}, false);
     const ev = await s.ask(q);
-    expect(s.store.questionEvent(ID)?.offer.subject?.previewComplete).toBe(
-      false,
-    );
+    const offer = s.store.questionEvent(ID)?.offer;
+    expect(offer?.subject?.previewComplete).toBe(false);
+    expect(offer?.options.map((o) => o.id)).toEqual(["deny"]);
+    expect(offer?.optionsV2.map((o) => o.id)).toEqual(["deny"]);
+    expect(JSON.stringify(s.hs.sent[0]?.content)).not.toContain("allow_once");
     await s.deliver(
       v2Answer(ev, {
         elicitation_id: ID,

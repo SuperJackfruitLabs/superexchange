@@ -8,8 +8,9 @@ and puts the release before it back when the checks fail.
 - Board chat carries access requests. An agent's request for access, hosted on the board as an
   approval request with an `access-request/v1` subject, is posted in the room with **Grant access**
   and **Deny**, and a workspace owner's answer is carried back. As for every approval request, an
-  agent's answer is refused without a word and an incomplete preview offers no approving option.
-  Treaty 0.0.31.
+  agent's answer is refused without a word. For every question bound to a subject, a preview that
+  is incomplete is posted without its approving options and keeps its decline (an approval
+  answered anyway is refused still). Treaty 0.0.31.
 
 ## v0.0.9 — 2026-12-01
 

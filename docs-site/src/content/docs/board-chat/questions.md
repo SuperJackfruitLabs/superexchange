@@ -28,7 +28,8 @@ token (its `org` claim). Any other is ignored, by the relay route and the sweep 
 
 An access request is posted the same way, headed "An access request is waiting on a workspace
 owner or admin." It offers **Grant access** and **Deny**; only a workspace owner or admin may grant
-it. Like any approval request, it is never granted from an incomplete preview or after it expires.
+it. Like any approval request, it is never granted after it expires, and never from an incomplete
+preview: such a request is posted without Grant access and keeps Deny.
 
 ## Two ways to answer
 
@@ -44,7 +45,8 @@ gates).
 A [`dev.superpipeline.question.answer.v2`](https://treaty.superjackfruit.com/matrix/answers/superpipeline-question-answer-v2/) naming its question and referencing the message that asked
 it. It is judged against what was recorded when the question was posted: an option it offered,
 with the input that option asks for, bound to the subject it showed. Approving an incomplete
-preview, or approving after expiry, is refused.
+preview, or approving after expiry, is refused; a question bound to an incomplete preview is
+posted without its approving options at all.
 
 ### A typed reply
 

@@ -49,7 +49,20 @@ export function questionTxnId(
   return `superexchange.question.${elicitationId}.${part}`;
 }
 
-/** What a question offers, exactly as the posted message carries it. Expects a `boundedQuestion`. */
+/**
+ * `boundedQuestion`, then what this room may offer. A subject whose preview is incomplete is never
+ * approved from a room (charter 2026-11-07), so its approving options are not offered at all; a
+ * decline stays. The answer is refused again at answer time.
+ */
+export function offeredQuestion(
+  raw: ElicitationPendingDelivery,
+): ElicitationPendingDelivery {
+  const d = boundedQuestion(raw);
+  if (questionSubjectV2(d)?.preview_complete !== false) return d;
+  return { ...d, options: d.options.filter((o) => o.meaning !== "approve") };
+}
+
+/** What a question offers, exactly as the posted message carries it. Expects an `offeredQuestion`. */
 export function questionOffer(d: ElicitationPendingDelivery): QuestionOffer {
   const subject = questionSubjectV2(d);
   return {
@@ -77,7 +90,7 @@ function readableExpiry(iso: string | null): string | null {
 
 /**
  * A question's one message: treaty's question.v2 carrying the v1 card, both linking to the card
- * when there is a link. Expects a `boundedQuestion`.
+ * when there is a link. Expects an `offeredQuestion`.
  */
 export function questionContent(
   d: ElicitationPendingDelivery,
@@ -144,7 +157,7 @@ export async function postQuestion(
     return { status: "skipped", reason: "settled" };
   if (!isElicitationPending(delivery.body))
     return { status: "skipped", reason: "not a question" };
-  const d = boundedQuestion(delivery.body);
+  const d = offeredQuestion(delivery.body);
   const board = store.getBoard(d.boardId);
   if (board === null)
     return { status: "skipped", reason: "board not opted in" };

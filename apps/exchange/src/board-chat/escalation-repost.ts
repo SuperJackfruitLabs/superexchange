@@ -28,7 +28,6 @@
 import {
   GATE_EVENT_TYPE,
   GATE_REQUEST_CONTENT_KEY,
-  boundedQuestion,
   decisionNoticeContent,
   deliveryV2Content,
   gateEventContent,
@@ -57,7 +56,11 @@ import {
   type ChecksRead,
 } from "./notice-post.ts";
 import { decisionCard, hashKey } from "./notices.ts";
-import { questionContent, questionOffer } from "./question-card.ts";
+import {
+  offeredQuestion,
+  questionContent,
+  questionOffer,
+} from "./question-card.ts";
 import type { RoomSender } from "./room-sender.ts";
 import { describe } from "./rooms.ts";
 import type { SuperpipelineReads } from "./superpipeline.ts";
@@ -317,7 +320,7 @@ function rebuild(
         p.cardId === d.cardId,
     );
     if (!raw || !isElicitationPending(raw)) return "not-pending";
-    const fresh = boundedQuestion(raw);
+    const fresh = offeredQuestion(raw);
     const key = (o: typeof q.offer) =>
       JSON.stringify([
         o.optionsV2.map((x) => `${x.id}:${x.meaning}`),
