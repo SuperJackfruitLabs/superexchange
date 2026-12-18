@@ -5,6 +5,8 @@ and puts the release before it back when the checks fail.
 
 ## Unreleased
 
+## v0.0.10 — 2026-12-18
+
 - Board chat carries access requests. An agent's request for access, hosted on the board as an
   approval request with an `access-request/v1` subject, is posted in the room with **Grant access**
   and **Deny**, and a workspace owner's answer is carried back. As for every approval request, an
